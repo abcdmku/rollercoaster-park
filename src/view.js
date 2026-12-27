@@ -5,7 +5,7 @@ import { invalidateMap } from './guideMap.js'
 import { palettePass } from './palette.js'
 import { FrameBudget, pixelBudget, softwareRenderer } from './display.js'
 import { SceneryCache } from './sceneryCache.js'
-import { visitorScale } from './visitorPalette.js'
+import { mapScale, visitorScale } from './visitorPalette.js'
 import { atmosphere, bakeLights, lightScene } from './lighting.js'
 import { SceneryShadows } from './shadows.js'
 import { skyDome, skyClouds, backdrop } from './sky.js'
@@ -24,7 +24,10 @@ export class View {
   constructor(canvas, s, { supersample = false, pixelScale, net } = {}) {
     this.pixelScale = pixelScale
     this.supersample = supersample
-    const touch = window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches
+    // The largest phones are over 900 pixels wide on their side.
+    const touch = window.matchMedia(
+      '(pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px)',
+    ).matches
     this.finish = pixelScale || touch ? 'pixel' : supersample ? 'classic' : 'fine'
     this.canvas = canvas
     this.renderer = new T.WebGLRenderer({
@@ -126,9 +129,14 @@ export class View {
       // sizes. Don't force tiny windows down to an unreadable resolution.
       if (Math.min(this.w, this.h) >= fit * 360) step = Math.max(step, fit)
     }
+    const chunk =
+      this.finish === 'pixel' && !firstPerson
+        ? mapScale(this.w, this.h, globalThis.devicePixelRatio)
+        : 1
+    this.indexed = pixelWalk || chunk > 1
     const factor = pixelWalk
       ? 1 / (this.pixelScale ?? visitorScale(this.w, this.h))
-      : Math.min(1 / step, Math.sqrt(limit / (this.w * this.h)))
+      : Math.min(1 / step, 1 / chunk, Math.sqrt(limit / (this.w * this.h)))
     const rendering = this.finish === 'pixel' || (fine && factor === 1 / step) ? 'pixelated' : 'auto'
     if (this.canvas.style.imageRendering !== rendering) this.canvas.style.imageRendering = rendering
     const w = Math.max(1, Math.round(this.w * factor)),
@@ -468,7 +476,7 @@ export class View {
     this.prevRide = this.riding
     this.palette(this.scene, this.camera, {
       finish: this.finish,
-      firstPerson,
+      indexed: this.indexed,
       lowPower: this.lowPower,
       multisample: this.budget.tier === 0,
       cache: cached ? cache : null,

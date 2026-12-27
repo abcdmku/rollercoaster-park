@@ -176,7 +176,7 @@ export function palettePass(renderer, supersample = false) {
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), material)
   screen.add(quad)
   let frozen
-  const draw = (scene, cam, { finish, firstPerson, lowPower, multisample, cache, boarding }) => {
+  const draw = (scene, cam, { finish, indexed, lowPower, multisample, cache, boarding }) => {
     if (frozen && boarding === 1) {
       frozen.dispose()
       frozen = null
@@ -185,7 +185,7 @@ export function palettePass(renderer, supersample = false) {
     uniforms.boarding.value = boarding
     uniforms.lowPower.value = lowPower
     const ink = finish !== 'smooth'
-    uniforms.indexed.value = firstPerson && finish === 'pixel'
+    uniforms.indexed.value = !!indexed
     uniforms.classic.value = finish === 'classic'
     uniforms.fine.value = finish === 'fine'
     uniforms.bloom.value = !lowPower && (uniforms.lamps.value > 0.05 || cam.position.y < 0)

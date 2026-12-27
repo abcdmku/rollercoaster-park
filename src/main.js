@@ -57,6 +57,7 @@ import { createScenario } from './scenarios.js'
 import { decodePark } from './save.js'
 import { icon } from './icons.js'
 import { View } from './view.js'
+import { keepFresh } from './freshness.js'
 import { CameraMotion } from './cameraMotion.js'
 import { CashLabels } from './cashLabels.js'
 
@@ -2009,7 +2010,7 @@ function render(refresh = false) {
             ['fine', 'Fine pixels', 'Small pixels and stepped paint colours in both views'],
             ['classic', 'Classic', 'Crisp outlines and rich colour at display resolution'],
             ['smooth', 'Smooth', 'Continuous shades and soft edges'],
-            ['pixel', 'Pixels', 'Large pixels and 256 colours in first person'],
+            ['pixel', 'Pixels', 'Large pixels and 256 colours, overhead too on phones'],
           ],
           view.finish,
           'artstyle',
@@ -2095,7 +2096,8 @@ function render(refresh = false) {
         button('music', 'Ride music ' + (sound.musicEnabled ? 'on' : 'off')),
         button('home', 'Reset view'),
       ) +
-      meter('rideVolume', 'Ride effects', sound.rideVolume + '%')
+      meter('rideVolume', 'Ride effects', sound.rideVolume + '%') +
+      hint('Version ' + __PARK_VERSION__)
   } else if (panel === 'help') {
     title = 'Controls'
     html =
@@ -3989,3 +3991,11 @@ function managementAction(a, v, b) {
   sync()
   return true
 }
+
+let touched = false
+for (const type of ['pointerdown', 'keydown'])
+  addEventListener(type, () => (touched = true), { once: true, capture: true })
+keepFresh({
+  untouched: () => !touched && !coop.guest,
+  notify: () => message('A new version is ready. Save your park, then refresh the page.'),
+})

@@ -47,6 +47,27 @@ test('desktop cameras keep full resolution until the player selects a lower budg
   assert.deepEqual(pixels(true), [640, 360, 'pixelated'])
 })
 
+test('Pixels reaches the overhead view on phones and stays in first person on desktop', () => {
+  const canvas = { style: {} }
+  const view = Object.assign(Object.create(View.prototype), {
+    canvas,
+    budget: new FrameBudget(),
+    finish: 'pixel',
+    renderer: { setSize: (width, height) => Object.assign(canvas, { width, height }) },
+  })
+  function pixels(w, h, walk) {
+    Object.assign(view, { w, h })
+    view.setPixelSize(walk)
+    return [canvas.width, canvas.height, view.indexed]
+  }
+  assert.deepEqual(pixels(390, 844, false), [195, 422, true])
+  assert.deepEqual(pixels(390, 844, true), [195, 422, true])
+  assert.deepEqual(pixels(1920, 1080, false), [1920, 1080, false])
+  assert.deepEqual(pixels(1920, 1080, true), [480, 270, true])
+  view.finish = 'fine'
+  assert.deepEqual(pixels(390, 844, false), [390, 844, false])
+})
+
 test('walking starts with a reusable entrance view and invalidates it as soon as the guest moves', () => {
   const camera = new T.PerspectiveCamera(70, 16 / 9, 0.075, 116)
   const walk = new SceneryCache()

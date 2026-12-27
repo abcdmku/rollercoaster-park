@@ -6,7 +6,10 @@ const licenses = ['three', '@fontsource/jersey-10']
   .join('\n\n')
 export default defineConfig({
   base: './',
-  define: { __PARK_SWATCHES__: JSON.stringify(Buffer.from(paletteIndices()).toString('base64')) },
+  define: {
+    __PARK_SWATCHES__: JSON.stringify(Buffer.from(paletteIndices()).toString('base64')),
+    __PARK_VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version),
+  },
   build: { assetsInlineLimit: 1000000, chunkSizeWarningLimit: 2100 },
   plugins: [
     {

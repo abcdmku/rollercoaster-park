@@ -4,7 +4,7 @@ import { Kit, T, V } from '../src/kit.js'
 import { View } from '../src/view.js'
 import { FrameBudget } from '../src/display.js'
 import { SceneryCache } from '../src/sceneryCache.js'
-import { visitorScale, colorCube, visitorColors } from '../src/visitorPalette.js'
+import { mapScale, visitorScale, colorCube, visitorColors } from '../src/visitorPalette.js'
 import { atmosphere, bakeLights } from '../src/lighting.js'
 import { Lake } from '../src/water.js'
 import { rainfall } from '../src/rain.js'
@@ -157,6 +157,23 @@ test('first-person colour lookup uses all 256 shades and whole pixels on desktop
   assert.equal(visitorScale(640, 360), 1)
   assert.equal(visitorScale(1366, 768), 3)
   assert.equal(visitorScale(1920, 1080), 4)
+})
+
+test('phones keep an even grid of larger pixels overhead and bigger screens stay fine', () => {
+  for (const [ratio, screenPixels] of [
+    [1, 2],
+    [2, 3],
+    [2.625, 4],
+    [3, 5],
+  ]) {
+    for (const [w, h] of [
+      [390, 844],
+      [932, 430],
+    ])
+      assert.equal(Math.round(mapScale(w, h, ratio) * ratio * 1e6) / 1e6, screenPixels)
+  }
+  assert.equal(mapScale(1920, 1080, 1), 1)
+  assert.equal(mapScale(820, 1180, 2), 1)
 })
 
 test('paving is repeatable and every tile samples just its own material', () => {
