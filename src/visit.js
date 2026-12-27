@@ -173,25 +173,23 @@ export function queueParty(s, net, owners, order) {
   return true
 }
 
-// Reserve the row and side when the first guest boards. A partner may still
-// be walking through the gate, but their arrival shouldn't move the camera.
+// Pass IDs can predate this visit. Look at the person actually sitting
+// alongside us, even if the group queued in a different order.
 export function rideParty(s, me) {
   if (!me?.seated || !me.party) return null
-  const riders = s.passes
-    .filter(
-      (p) =>
-        p.party === me.party &&
-        p.target === me.target &&
-        (p.queuing || (p.seated && p.train === me.train)),
-    )
-    .sort((a, b) => a.id - b.id)
-  const index = riders.indexOf(me)
-  if (index < 0 || riders.length < 2) return null
-  const neighbor = riders[index ^ 1]
+  const others = s.passes.filter(
+    (p) =>
+      p !== me &&
+      p.party === me.party &&
+      p.target === me.target &&
+      (p.queuing || (p.seated && p.train === me.train)),
+  )
+  if (!others.length) return null
+  const partner = others.find((p) => p.seated && p.seatIndex === (me.seatIndex ^ 1))
   return {
-    row: Math.floor(index / 2),
-    side: index % 2 ? 1 : -1,
-    paired: !!neighbor,
-    partner: neighbor?.seated ? neighbor : undefined,
+    row: Math.floor(me.seatIndex / 2),
+    side: me.seatIndex % 2 ? 1 : -1,
+    paired: !!partner || others.some((p) => p.queuing),
+    partner,
   }
 }

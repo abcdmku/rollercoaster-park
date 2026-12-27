@@ -47,7 +47,7 @@ test('Firebolt batches the new station, rails and vehicles within the original g
     moving += (mesh.geometry.index.count / 3) * (mesh.count ?? 1)
     draws++
   })
-  assert.equal(draws, 6, 'hardware shares the same vehicle and passenger batches')
+  assert.equal(draws, 2, 'only vehicles and headlights, without baked-in passengers')
   assert.ok(k.indices / 3 + moving <= 50435)
   assert.ok(k.far.indices / 3 < 23871)
   assert.ok(k.bulbs.length > 0 && k.far.bulbs.length > 0)

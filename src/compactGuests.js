@@ -67,6 +67,9 @@ function crowdMaterial(looks) {
           float side = sign(guestPart.y);
           float swing = side < 0. ? guestPose.z : guestPose.w;
           float angle = side * guestPose.y * (arm ? -.51 * swing : .54);
+          // A walking stride stays in [-1,1]. Seated guests bend both
+          // legs forward and reach for the bar with both arms.
+          if (guestPose.y > 1.) angle = arm ? -1.04 : -1.43;
           mat2 gait = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
           objectNormal.yz = gait * objectNormal.yz;`,
         )

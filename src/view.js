@@ -16,6 +16,7 @@ import { guestPosition, walkHeight, walkHeightAt } from './walk.js'
 import { FriendModels } from './friendModels.js'
 import { FollowMove } from './followCamera.js'
 import { rideParty } from './visit.js'
+import { RideSeats, seatCamera } from './rideSeats.js'
 import { pathY, height, clamp, goods, PI } from './park.js'
 
 import { guests } from './people.js'
@@ -251,6 +252,7 @@ export class View {
     bakeLights(s)
     this.lake = buildScenery(s, this.world, this.anims, scenery, net)
     attractions(s, this.world, this.anims, this.trains, retained)
+    this.rideSeats = new RideSeats(this.world)
     this.sceneryShadows.prepare(this.world)
     this.cache.prepare(this)
     this.walkCache.prepare(this)
@@ -338,14 +340,12 @@ export class View {
     let s = this.s
     const ride =
       this.riding && this.world.children.find((o) => o.userData.b?.id === this.riding)?.userData
-    let seat = ride?.seats?.[this.trainIndex || 0] || ride?.seat
+    const seat = ride?.seats?.[this.trainIndex || 0] || ride?.seat
     const party = seat && this.walk && !this.walk.watch ? rideParty(s, this.ownTicket) : null
-    if (party && seat.rows?.[party.row]) seat = { ...seat, anchor: seat.rows[party.row] }
-    // Only the selected row swaps its scenery passengers for the real riders.
-    if (this.hiddenPassengers) this.hiddenPassengers.visible = true
-    this.hiddenPassengers = seat?.anchor.userData.passengers
-    if (this.hiddenPassengers) this.hiddenPassengers.visible = false
     for (let f of this.anims) f(s.time, dt)
+    this.rideSeats?.update(s)
+    const rider = seat && this.walk && (this.walk.watch || this.ownTicket?.id)
+    const place = rider && this.rideSeats.occupied.get(rider)
     const walker = !seat && this.walk
     const firstPerson = !!(walker || seat)
     const tier = this.budget.tier
@@ -381,12 +381,13 @@ export class View {
       this.scene.fog.far = 74
     } else if (seat) {
       this.camera = this.rideCam
-      let { anchor, eye, look } = seat,
-        cam = this.camera
-      anchor.updateWorldMatrix(true, false)
-      cam.position.copy(anchor.localToWorld(eye.clone()))
-      cam.up.set(0, 1, 0).transformDirection(anchor.matrixWorld)
-      cam.lookAt(anchor.localToWorld(look.clone()))
+      if (place) seatCamera(this.camera, place)
+      else {
+        const { anchor, eye, look } = seat
+        this.camera.position.copy(anchor.localToWorld(eye.clone()))
+        this.camera.up.set(0, 1, 0).transformDirection(anchor.matrixWorld)
+        this.camera.lookAt(anchor.localToWorld(look.clone()))
+      }
 
       this.scene.fog.near = 10
       this.scene.fog.far = 78
@@ -425,6 +426,8 @@ export class View {
       cut || !this.world.visible,
       this.reflections && !this.lowPower ? this.lake?.userData.level : undefined,
       this.lowPower,
+      this.world.visible ? this.rideSeats?.occupied : null,
+      seat && !this.approach ? rider || -1 : null,
     )
     if (!party) this.players.draw(this, observer, party, cut)
     this.sky.visible =

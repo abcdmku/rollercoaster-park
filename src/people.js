@@ -614,12 +614,23 @@ export function guests(scene, park) {
     frustum = new T.Frustum(),
     bounds = new T.Sphere(),
     position = []
-  return (t, walker, multiplayer, camera, viewportHeight, cut, waterLevel, lowPower) => {
+  return (
+    t,
+    walker,
+    multiplayer,
+    camera,
+    viewportHeight,
+    cut,
+    waterLevel,
+    lowPower,
+    occupied,
+    onBoard,
+  ) => {
     for (const layer of layers) {
       layer.count = 0
       if (cut) layer.visible = false
     }
-    if (cut) return
+    if (cut && !occupied?.size) return
     const s = typeof park === 'function' ? park() : park
     if (camera) {
       projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -632,6 +643,40 @@ export function guests(scene, park) {
     const passes = multiplayer ? 0 : s.passes?.length || 0
     for (let index = 0; index < s.people.length + passes; index++) {
       const p = index < s.people.length ? s.people[index] : s.passes[index - s.people.length]
+      if (p.seated) {
+        const seat = occupied?.get(p.id)
+        if (!seat) continue
+        matrix.copy(seat.matrix)
+        const scale = seat.scale
+        bounds.center.set(0, 0.42, 0).applyMatrix4(matrix)
+        bounds.radius = 0.42 * scale
+        if (cut && bounds.center.y >= 0) continue
+        if (camera && !frustum.intersectsSphere(bounds)) {
+          if (waterLevel == null) continue
+          bounds.center.y = 2 * waterLevel - bounds.center.y
+          if (!frustum.intersectsSphere(bounds)) continue
+          bounds.center.y = 2 * waterLevel - bounds.center.y
+        }
+        const { x, y, z } = bounds.center
+        // Only hide the viewer's own head, or a head touching the preview lens.
+        if (onBoard && (p.id === onBoard || camera.position.distanceToSquared(bounds.center) < 0.047))
+          continue
+        const depth = clip[3] * x + clip[7] * y + clip[11] * z + clip[15]
+        const i = p.seed % 15
+        opacity = 1
+        if (pixels * scale < depth * detail) {
+          const draw = pixels * scale < depth * 28 ? distant : small
+          draw(matrix, i, 2, 1, 1)
+        } else {
+          full.bodies[i](matrix)
+          for (const side of [-1, 1]) {
+            limb(full.leg, -1.43, side * 0.05, 0.19)
+            limb(full.arms[i % 5], -1.04, side * 0.126, 0.363)
+          }
+        }
+        continue
+      }
+      if (cut) continue
       if (index >= s.people.length && !p.queuing) continue
       if (p.wait > 0 || walker?.watch === p.id || walker?.own === p.id) continue
       const next = p.route[0]
@@ -690,7 +735,7 @@ export function guests(scene, park) {
       shadow(matrix.makeScale(0.394, 1, 0.299).setPosition(x + 0.041, y + 0.008, z + 0.018))
     }
     opacity = 1
-    for (const [x, z] of s.litter) litter(matrix.identity().setPosition(x, height(s, x, z), z))
+    if (!cut) for (const [x, z] of s.litter) litter(matrix.identity().setPosition(x, height(s, x, z), z))
     for (const layer of layers) {
       layer.visible = layer.count > 0
       if (layer.count) {

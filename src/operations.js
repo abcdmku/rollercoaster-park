@@ -133,7 +133,35 @@ export function compileLines(net) {
   }
 }
 const queueOrder = (a, b) => a.joined - b.joined || a.position - b.position || a.id - b.id
-export function compileOperations(s, net) {
+// Keep a physical place until unload, even if an earlier rider leaves or a
+// park snapshot replaces the people array. Start a party on a free pair.
+function assignSeat(p, aboard, seats, joining = 1) {
+  const used = new Set()
+  for (const other of aboard) {
+    if ((other.train || 0) === (p.train || 0)) used.add(other.seatIndex)
+  }
+  if (Number.isInteger(p.seatIndex) && p.seatIndex >= 0 && p.seatIndex < seats && !used.has(p.seatIndex))
+    return
+  if (p.party) {
+    const mate = aboard.find(
+      (r) => r.party === p.party && (r.train || 0) === (p.train || 0) && !used.has(r.seatIndex ^ 1),
+    )
+    if (mate && (mate.seatIndex ^ 1) < seats) {
+      p.seatIndex = mate.seatIndex ^ 1
+      return
+    }
+    for (let i = 0; joining > 1 && i + 1 < seats; i += 2) {
+      if (!used.has(i) && !used.has(i + 1)) {
+        p.seatIndex = i
+        return
+      }
+    }
+  }
+  let i = 0
+  while (used.has(i)) i++
+  p.seatIndex = i
+}
+export function compileOperations(s, net, goods) {
   const waiting = []
   for (const p of patrons(s)) {
     const target = net.byId[p.target]
@@ -158,6 +186,11 @@ export function compileOperations(s, net) {
       p.seated = false
       p.train = undefined
     } else if (p.queuing) waiting.push(p)
+    const aboard = net.dispatch[p.target]?.aboard
+    if (p.seated && aboard) {
+      assignSeat(p, aboard, seatsPerTrain(target, goods[target.type]))
+      aboard.push(p)
+    } else p.seatIndex = undefined
   }
   // Legacy saves record a place, but no walking distance. Rebuild the queue
   // in arrival order and release the excess if a path was just shortened.
@@ -212,6 +245,7 @@ export function unload(p, b) {
   leaveLine(p)
   p.wait = 0
   p.train = undefined
+  p.seatIndex = undefined
   p.seated = false
   p.served = false
   p.target = 0
@@ -247,10 +281,12 @@ function serveLine(s, net, b, index, line, aboard, g, dt, admit, plan) {
     // Only the head of this station's queue can use the gate. Check room
     // for the whole party first, then let each member walk in separately.
     // Multiplayer guests wait for the host's ticket confirmation.
-    let boarding = -1
+    let boarding = -1,
+      joining = 1
     if (!ahead && entering < 0) {
       if (p.party) {
         const party = line.filter((r) => r.queuing && r.party === p.party)
+        joining = party.length
         if (party.length > seatsPerTrain(b, g)) {
           for (const r of party) unload(r)
           continue
@@ -265,6 +301,7 @@ function serveLine(s, net, b, index, line, aboard, g, dt, admit, plan) {
       leaveLine(p)
       if (admit(s, p, b, g, net)) {
         p.train = boarding
+        assignSeat(p, aboard, seatsPerTrain(b, g), joining)
         aboard.push(p)
         b.lastWait = delay
       } else plan(s, p, net)

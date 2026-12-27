@@ -242,7 +242,6 @@ export function coaster(b, k, group, animations, trains) {
   )
   const spacing = pitch(b) / length
   const batches = [],
-    passengers = [[], [], [], []],
     heads = []
   let moved = true
   for (let number = 0; number < trainCount(b); number++) {
@@ -255,7 +254,6 @@ export function coaster(b, k, group, animations, trains) {
       if (family === 'flume' || family === 'railway') {
         if (!j) row.add(vehicle(family, 0, paint).mesh())
       } else {
-        passengers[j % 4].push(row)
         if (!j) heads.push(row)
       }
       return row
@@ -308,74 +306,12 @@ export function coaster(b, k, group, animations, trains) {
       lights.glow().blob(0xffffbc, 0.298, 0.392, side * 0.179, 0.083)
     }
     batches.push(rideInstances(group, lights, heads))
-    for (const [j, rows] of passengers.entries()) {
-      if (rows.length) batches.push(rideInstances(group, coasterRiders(j), rows, { passengers: true }))
-    }
   }
   if (batches.length)
     animations.push(() => {
       for (const update of batches) update(moved)
       moved = false
     })
-}
-
-function passengerHead(k, skin, hair, z) {
-  // A flat central facet holds both eyes, even when the train banks.
-  const band = (y, center, radius) =>
-    Array.from({ length: 6 }, (_, i) => {
-      const a = ((i - 0.5) * PI) / 3
-      return V(center + Math.cos(a) * radius, y, z + Math.sin(a) * radius)
-    })
-  const chin = band(0.583, 0.018, 0.079)
-  const face = band(0.605, 0.019, 0.103)
-  const brow = band(0.689, 0.019, 0.103)
-  const fringe = band(0.703, 0.007, 0.12)
-  const crown = band(0.749, -0.005, 0.097)
-  for (let i = 0; i < 6; i++) {
-    const next = (i + 1) % 6
-    const side = (c, lower, upper) => k.face(c, lower[i], upper[i], upper[next], lower[next])
-    k.face(skin, chin[i], chin[next], V(0, 0.527, z))
-    side(skin, chin, face)
-    side(i === 2 || i === 3 || i === 4 ? hair : skin, face, brow)
-    side(hair, brow, fringe)
-    side(hair, fringe, crown)
-    k.face(shade(hair, 1.24), crown[next], crown[i], V(0, 0.778, z))
-  }
-  const dot = (c, dz, y, w, h) => {
-    const p = (dx, dy) => V(0.111, y + dy, z + dz + dx)
-    k.face(c, p(-w, -h), p(-w, h), p(w, h), p(w, -h))
-  }
-  for (const s of [-1, 1]) dot(0x281e31, 0.034 * s, 0.655, 0.008, 0.013)
-  dot(0x7a3b2c, 0, 0.62, 0.017, 0.005)
-  // The same silhouette and hairline can be read from twelve triangles at map scale.
-  for (let i = 0; i < 6; i++) {
-    const next = (i + 1) % 6
-    k.far.face(skin, brow[i], brow[next], V(0, 0.518, z))
-    k.far.face(hair, brow[next], brow[i], V(0, 0.798, z))
-  }
-}
-
-function coasterRiders(j) {
-  const riders = new Kit()
-  for (const v of [-1, 1]) {
-    const outfit = (j + v + 1) % 4
-    const top = [teal, red, 0x2674d1, white][outfit]
-    const skin = [0xffb574, 0xb96a43, 0xf8c690, 0xdf935e][outfit]
-    const hair = [0x512929, 0x281e31, 0xb66427, 0x4a3025][outfit]
-    const z = v * 0.117
-    riders.box(top, -0.016, 0.472, z, 0.164, 0.214, 0.163)
-    riders.closeUp = true
-    passengerHead(riders, skin, hair, z)
-    for (const s of [-1, 1]) {
-      const hand = V(0.252, 0.609, z + s * 0.045)
-      const elbow = V(0.109, 0.511, z + s * 0.075)
-      riders.beam(top, V(-0.016, 0.538, z + s * 0.078), elbow, 0.072)
-      riders.beam(skin, elbow, hand, 0.052)
-      riders.box(skin, hand.x, hand.y, hand.z, 0.062, 0.055, 0.053)
-    }
-    riders.closeUp = false
-  }
-  return riders
 }
 
 function coasterCar(body, deep) {

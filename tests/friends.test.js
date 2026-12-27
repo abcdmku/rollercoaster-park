@@ -16,6 +16,23 @@ function fixture(mode = 'pine') {
   return { s, net, b, order: { id: b.id, index: mode === 'junction' ? 1 : 0, price: b.price } }
 }
 
+test('older saves gain seat numbers and a free pair stays together across saves and exits', () => {
+  const { s, b, order } = fixture()
+  b.running = false
+  b.progress = 0
+  Object.assign(person(s, '', b.access), { target: b.id, seated: true, wait: 19, train: 0 })
+  const loaded = decodePark(JSON.stringify(s))
+  assert.equal(loaded.s.people[0].seatIndex, 0)
+  assert(queueParty(loaded.s, loaded.net, pair, order))
+  for (let i = 0; i < 80 && !loaded.s.passes[1].seated; i++) step(loaded.s, loaded.net, 0.05)
+  const [a, c] = loaded.s.passes
+  assert.deepEqual([a.seatIndex, c.seatIndex], [2, 3])
+  transactVisit(loaded.s, loaded.net, a.pass, { kind: 'leave', id: b.id })
+  const saved = decodePark(JSON.stringify(loaded.s)).s
+  assert.equal(passFor(saved, c.pass).seatIndex, 3)
+  assert.equal(passFor(saved, a.pass).seatIndex, undefined)
+})
+
 test('the last single seat cannot split a pair or let someone skip their place', () => {
   const { s, net, b, order } = fixture()
   b.running = false

@@ -114,6 +114,7 @@ test('the train unloads at the next station and boards only its waiting passenge
   assert.ok(a.queuing && c.queuing)
   for (let i = 0; i < 30 && !a.seated; i++) move(0.1)
   assert.ok(a.seated && c.queuing)
+  assert.equal(a.seatIndex, 0)
   move(2)
   assert.equal(b.running, true)
   b.progress = b.stops[0].u - 0.0001
@@ -121,9 +122,12 @@ test('the train unloads at the next station and boards only its waiting passenge
   assert.equal(b.dock, 1)
   assert.equal(b.running, false)
   assert.deepEqual([a.x, a.z], b.stops[0].egress)
+  assert.equal(a.seatIndex, undefined)
   for (let i = 0; i < 30 && !c.seated; i++) move(0.1)
   assert.ok(c.seated && !c.queuing)
+  assert.equal(c.seatIndex, 0)
   const copy = decodePark(JSON.stringify(s))
+  assert.equal(copy.s.people.find((p) => p.id === c.id).seatIndex, 0)
   assert.equal(copy.net.byId[b.id].dock, 1)
   move(2)
   b.progress = 0.99999

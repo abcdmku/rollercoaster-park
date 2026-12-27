@@ -5,6 +5,7 @@ import { newPark } from '../src/park.js'
 import { attractions, retainAttractions } from '../src/rides.js'
 import { setTrainCount } from '../src/operations.js'
 import { pitch } from '../src/blocks.js'
+import { RideSeats, seatCamera } from '../src/rideSeats.js'
 
 function assemble(park, previous) {
   const world = new T.Group(),
@@ -50,7 +51,7 @@ test('layout edits reuse live ride models, but repainting, replacing or moving g
   assert.equal(saved.world.children.length, 3, 'obsolete models remain for disposal')
 })
 
-test('ride batches follow every car and hide only the occupied row, including while paused', () => {
+test('ride batches follow every car and live riders stay on their own train, including while paused', () => {
   const s = newPark('pine')
   const ride = s.objects.find((b) => b.type === 'rocket')
   setTrainCount(ride, 2)
@@ -76,16 +77,23 @@ test('ride batches follow every car and hide only the occupied row, including wh
       }
     }
   }
-  const instances = () => batches.reduce((n, m) => n + m.count, 0)
-  const count = instances()
-  const row = trains[1].train[2]
+  const seats = new RideSeats(world)
+  seats.update(s)
+  assert.equal(seats.occupied.size, 0)
+  const guest = s.people[0]
+  Object.assign(guest, { seated: true, target: ride.id, train: 1, seatIndex: 5 })
   const versions = cars.map((m) => m.instanceMatrix.version)
-  row.userData.passengers.visible = false
   update()
-  assert.equal(instances(), count - 1)
-  row.userData.passengers.visible = true
+  seats.update(s)
+  const seat = seats.occupied.get(guest.id)
+  assert.equal(seat.anchor, trains[1].train[2])
+  const camera = new T.PerspectiveCamera()
+  seatCamera(camera, seat)
+  assert(camera.position.distanceTo(V(0, 0.565, 0.1).applyMatrix4(seat.matrix)) < 1e-6)
+  guest.seated = false
   update()
-  assert.equal(instances(), count)
+  seats.update(s)
+  assert.equal(seats.occupied.size, 0)
   assert.deepEqual(
     cars.map((m) => m.instanceMatrix.version),
     versions,

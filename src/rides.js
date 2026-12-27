@@ -118,7 +118,7 @@ function wheel(b, k, group, anims) {
   const cabins = wheelCabins(stand, seats, new T.Sphere(V(0, h, cabinZ), r + 1))
   group.userData.seat = {
     anchor: seats[3],
-    rows: seats.slice(3),
+    rows: [...seats.slice(3), ...seats.slice(0, 3)],
     eye: V(0, -0.022, 0.272),
     look: V(0.28, -0.739, 2.35),
   }
@@ -191,7 +191,6 @@ function wheelCabins(stand, seats, bounds) {
   enamel.closeUp = true
   enamel.box(shade(co, 0.57), 0, -0.225, 0.015, 0.55, 0.22, 0.072)
   enamel.closeUp = false
-  const riders = new Kit()
   // Radial panels meet a brass ridge cap. Separate fixed-colour parts
   // from the enamel so every cabin keeps its tint in the same two draws.
   turned(cab, 8, [
@@ -236,20 +235,11 @@ function wheelCabins(stand, seats, bounds) {
     cab.closeUp = false
     enamel.closeUp = false
     for (const z of [-0.184, 0.154]) cab.box(white, 0.318 * m, -0.029, z, 0.037, 0.408, 0.037)
-    riders.blob(m < 0 ? teal : gold, m * 0.116, -0.19, 0.118, 0.209, 0.25, 0.155)
-    riders.blob(0xffbc84, m * 0.116, -0.052, 0.131, 0.175, 0.188, 0.168)
-    riders.blob(0x522e24, m * 0.116, 0.018, 0.131, 0.18, 0.113, 0.186)
   }
   const colors = [red, gold, 0x18bb7c, 0xff5a9a, 0xff7b08, 0x2c8af1, 0x15cbb8, 0xff3c28]
   return [
     rideInstances(stand, cab, seats, { bounds }),
     rideInstances(stand, enamel, seats, { colors, bounds }),
-    rideInstances(
-      stand,
-      riders,
-      seats.filter((_, i) => i % 3 !== 2),
-      { passengers: true, bounds },
-    ),
   ]
 }
 function carousel(b, k, group, anims) {
@@ -268,10 +258,9 @@ function carousel(b, k, group, anims) {
     for (let i = 0; i < 12; i++) {
       let a = ((i + 0.5 * j) * TAU) / 12,
         p = polar(2.452 - j * 0.88, a)
-      // Facing along the tangent of the rotating platform, with the brass
-      // support just ahead of the rider rather than through their head.
+      // Mount the brass support beside the saddle to clear the rider's face.
       horses.at(p.x, 0, p.z, PI / 2 - a)
-      horses.cyl(gold, 0.185, 1.36, 0, 0.04, 1.91, 0.04, 6)
+      horses.cyl(gold, 0.139, 1.36, -0.174, 0.04, 1.91, 0.04, 6)
       let col = [white, 0xffc376, white, 0xab4a21][(i + j) % 4],
         y = 1.023 + Math.sin(i * 1.9) * 0.137
       horses.blob(col, 0, y, 0, 0.862, 0.423, 0.359)
@@ -295,11 +284,6 @@ function carousel(b, k, group, anims) {
       horses.box(0x6c3929, 0.239, y + 0.33, 0, 0.093, 0.329, 0.23, 0, 0, -0.41)
       horses.box(palette[i % 6], 0, y + 0.125, 0, 0.29, 0.168, 0.37)
       horses.beam(wood, V(-0.283, y + 0.07, 0), V(-0.575, y - 0.099, 0), 0.096)
-      if ((i + j) % 3) {
-        horses.box(palette[(i + 1) % 6], 0, y + 0.327, 0, 0.21, 0.31, 0.22)
-        horses.blob(0xffbd81, 0.03, y + 0.556, 0, 0.212, 0.224, 0.21)
-        horses.blob(0x57291c, 0, y + 0.622, 0, 0.23, 0.148, 0.24)
-      }
     }
   let rot = horses.mesh()
   group.add(rot)
@@ -376,9 +360,7 @@ function smallRide(b, k, group, anims) {
       for (let x = -1.5; x <= 1.5; x += 0.5) {
         spin.cyl(0x582f27, x, -3.69, 0.778 * j, 0.122, 0.066, 0.122, 9, PI / 2)
         spin.glow().blob(gold, x, -3.69, 0.805 * j, 0.171)
-        spin.box(palette[Math.round(x * 2) + 3] || red, x, -3.24, 0.353 * j, 0.245, 0.357, 0.258)
-        spin.blob(0xffbb80, x, -2.975, 0.353 * j, 0.227)
-        spin.blob(x % 1 ? 0x633022 : 0x292136, x, -2.902, 0.353 * j, 0.232, 0.12, 0.236)
+        spin.box(wood, x, -3.348, 0.328 * j, 0.338, 0.115, 0.431)
       }
     }
     let m = spin.mesh()
@@ -430,15 +412,13 @@ function smallRide(b, k, group, anims) {
     ])
     for (let i = 0; i < 12; i++) {
       let p = polar(0.91, (i * TAU) / 12)
-      spin.glow(0.41).box(gold, p.x, 0.35, p.z, 0.309, 0.52, 0.331, (-i * TAU) / 12)
+      spin.glow(0.41).box(gold, p.x, 0.203, p.z, 0.309, 0.127, 0.331, (-i * TAU) / 12)
       spin.closeUp = true
       const seat = polar(0.766, (i * TAU) / 12)
       spin.box(0x47245c, seat.x, 0.446, seat.z, 0.084, 0.632, 0.313, (-i * TAU) / 12)
       const belt = polar(1.049, (i * TAU) / 12)
       spin.box(dark, belt.x, 0.482, belt.z, 0.135, 0.097, 0.352, (-i * TAU) / 12)
       spin.closeUp = false
-      spin.blob(0xffab73, p.x, 0.716, p.z, 0.222)
-      spin.blob(i % 2 ? 0x503228 : 0x271e2b, p.x, 0.79, p.z, 0.24, 0.147, 0.239)
     }
     let m = spin.mesh()
     group.add(m)
@@ -489,8 +469,8 @@ function smallRide(b, k, group, anims) {
       [2.302, 3.505, stripes],
       [0.442, 3.538],
     ])
-    for (let i = 0; i < 16; i++) {
-      let a = (i * PI) / 8,
+    for (let i = 0; i < goods.swing.seats; i++) {
+      let a = (i * TAU) / goods.swing.seats,
         p = polar(2.925, a)
       for (let j of [-0.048, 0.048])
         spin.beam(dark, polar(2.158, a + j, 3.643), polar(2.925, a + j, 1.143), 0.024)
@@ -498,14 +478,7 @@ function smallRide(b, k, group, anims) {
       spin.at(p.x, 0, p.z, -a)
       spin.box(palette[i % 6], 0, 1.304, 0.165, 0.421, 0.343, 0.07)
       spin.glow(0.55).box(0xffd462, 0, 1.442, 0.165, 0.438, 0.064, 0.087)
-      spin.box(palette[(i + 3) % 6], 0, 1.341, 0, 0.218, 0.284, 0.219)
-      spin.blob(0xffbf8c, 0, 1.579, 0, 0.223)
-      spin.blob([0x693e24, 0xe88728, 0x33223a][i % 3], 0, 1.642, 0.015, 0.244, 0.144, 0.238)
       spin.closeUp = true
-      for (const j of [-1, 1]) {
-        spin.box(0xffbe7d, j * 0.134, 1.324, -0.08, 0.072, 0.081, 0.214)
-        spin.box(0x353258, j * 0.061, 1.139, -0.198, 0.083, 0.219, 0.085)
-      }
       spin.beam(gold, V(-0.198, 1.31, -0.175), V(0.198, 1.31, -0.175), 0.032)
       spin.closeUp = false
       spin.at()
@@ -550,21 +523,9 @@ function smallRide(b, k, group, anims) {
         [0.345, 0.337],
       ])
       cupHandle(spin, 0.428, 0.796, 0.261, 0.21, 0.139)
-      // The passenger sits on the outer bench, facing the steering wheel.
-      const seat = polar(1.626, a)
-      spin.at(seat.x, 0, seat.z, -a - PI / 2)
-      const shirt = palette[(i + 2) % 6]
-      spin.box(shirt, 0, 0.958, 0, 0.24, 0.274, 0.198)
-      spin.blob(0xffba8d, 0, 1.167, 0, 0.255)
-      spin.blob(i % 2 ? 0xa3562c : 0x271e2b, 0, 1.248, 0, 0.262, 0.165, 0.264)
       spin.closeUp = true
-      spin.cyl(steel, 0, 0.94, 0.283, 0.034, 0.235, 0.034, 6)
-      spin.cyl(gold, 0, 1.049, 0.283, 0.141, 0.032, 0.141, 8)
-      for (const j of [-1, 1]) {
-        spin.box(dark, 0.048 * j, 1.177, 0.111, 0.021, 0.031, 0.02)
-        spin.box(shirt, 0.135 * j, 1.019, 0.066, 0.074, 0.085, 0.161)
-        spin.beam(0xffba8d, V(0.135 * j, 1.026, 0.13), V(0.105 * j, 1.052, 0.231), 0.059)
-      }
+      spin.cyl(steel, 0, 0.94, 0, 0.034, 0.235, 0.034, 6)
+      spin.cyl(gold, 0, 1.049, 0, 0.141, 0.032, 0.141, 8)
       spin.closeUp = false
       spin.at()
     }

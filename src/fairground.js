@@ -1,19 +1,4 @@
-import {
-  T,
-  V,
-  white,
-  red,
-  teal,
-  steel,
-  gold,
-  dark,
-  shade,
-  canopy,
-  ring,
-  polar,
-  pennant,
-  palette,
-} from './kit.js'
+import { T, V, white, red, teal, steel, gold, dark, shade, canopy, ring, polar, pennant } from './kit.js'
 import { RideKit as Kit } from './rideKit.js'
 import { rideInstances } from './rideInstances.js'
 import { PI, TAU } from './park.js'
@@ -94,11 +79,6 @@ export function carnivalRoof(k, c, swing) {
   ])
 }
 
-function rider(k, x, y, z, i) {
-  k.box(palette[(i + 2) % 6], x, y, z, 0.24, 0.276, 0.207)
-  k.blob(0xffba79, x, y + 0.235, z, 0.238)
-  k.blob(i % 2 ? 0x66392a : 0x362136, x, y + 0.315, z, 0.244, 0.14, 0.231)
-}
 function base(k, r, b) {
   const c = b.color
   const gap = roundGates(k, b, r, 0.311)
@@ -134,23 +114,19 @@ function planes(b, k, group, anims) {
   const strut = new Kit(),
     trim = new Kit(),
     fuselage = new Kit(),
-    prop = new Kit(),
-    shirts = new Kit(),
-    hair = new Kit()
+    prop = new Kit()
   strut.box(white, 1.234, 0, 0, 2.48, 0.114, 0.124)
   strut.beam(steel, V(0.47, -0.29, 0), V(2.276, 0, 0), 0.094)
   fuselage.blob(0xffffff, 0, 0.08, 0, 0.526, 0.397, 1.5)
   fuselage.box(0xffffff, 0, 0.295, 0.557, 0.083, 0.432, 0.268)
   trim.cyl(dark, 0, 0.111, -0.624, 0.198, 0.211, 0.17, 10, PI / 2)
   trim.box(white, 0, 0.194, 0.52, 0.865, 0.076, 0.249)
-  shirts.box(0xffffff, 0, 0.231, 0.052, 0.24, 0.276, 0.207)
-  trim.blob(0xffba79, 0, 0.466, 0.052, 0.238)
-  hair.blob(0xffffff, 0, 0.546, 0.052, 0.244, 0.14, 0.231)
-  for (const y of [0.013, 0.52]) {
-    fuselage.box(0xffffff, 0, y, -0.158, 1.539, 0.064, 0.369)
-    for (const x of [-0.585, 0.585]) trim.glow(0.39).box(white, x, y + 0.008, -0.16, 0.129, 0.077, 0.376)
+  trim.box(dark, 0, 0.264, 0.063, 0.303, 0.048, 0.643)
+  for (const y of [0.013, 0.78]) {
+    fuselage.box(0xffffff, 0, y, -0.407, 1.539, 0.064, 0.369)
+    for (const x of [-0.585, 0.585]) trim.glow(0.39).box(white, x, y + 0.008, -0.41, 0.129, 0.077, 0.376)
   }
-  for (const x of [-0.585, 0.585]) trim.box(gold, x, 0.26, -0.163, 0.043, 0.529, 0.044)
+  for (const x of [-0.585, 0.585]) trim.box(gold, x, 0.396, -0.407, 0.043, 0.77, 0.044)
   prop.box(white, 0, 0, 0, 0.061, 0.74, 0.051)
   prop.blob(gold, 0, 0, 0, 0.149)
 
@@ -164,9 +140,14 @@ function planes(b, k, group, anims) {
     fleet.push(new T.Object3D())
     props.push(new T.Object3D())
   }
-  fleet[0].matrixAutoUpdate = false
-  hub.add(fleet[0])
-  group.userData.seat = { anchor: fleet[0], eye: V(0, 0.649, -0.197), look: V(0.23, 0.32, -3) }
+  for (const plane of fleet) plane.matrixAutoUpdate = false
+  hub.add(...fleet)
+  group.userData.seat = {
+    anchor: fleet[0],
+    rows: fleet,
+    eye: V(0, 0.649, -0.197),
+    look: V(0.23, 0.32, -3),
+  }
   const bounds = new T.Sphere(V(0, 1.87, 0), 4)
   const batches = [
     rideInstances(hub, strut, arms, { bounds }),
@@ -176,8 +157,6 @@ function planes(b, k, group, anims) {
       bounds,
       colors: [0xffae13, c, 0x258ec4, c, 0x69bd41, c, 0xf5567b, c],
     }),
-    rideInstances(hub, shirts, fleet, { bounds, colors: [...palette.slice(2), ...palette.slice(0, 2)] }),
-    rideInstances(hub, hair, fleet, { bounds, colors: [0x362136, 0x66392a] }),
   ]
   const blade = new T.Matrix4()
   let lastTime
@@ -194,9 +173,9 @@ function planes(b, k, group, anims) {
         .makeRotationZ(0.127 - angle)
         .setPosition(2.45, 0, 0)
         .premultiply(arm)
+      fleet[i].matrixWorldNeedsUpdate = true
       props[i].matrix.multiplyMatrices(plane, blade)
     }
-    fleet[0].matrixWorldNeedsUpdate = true
     for (const update of batches) update(true)
   })
 }
@@ -214,9 +193,7 @@ function lookout(b, k, group, anims) {
   k.cyl(gold, 0, 11.993, 0, 0.705, 0.694, 0.077, 12)
   pennant(k, 0, 12.29, 0, red, 0.93)
   const cabin = new Kit()
-  // The observation lounge wraps around the mast. A recessed waist and
-  // angled blue window band catch the light above a warm lower sill.
-  const panes = [0x246a91, 0x2c8caf, 0x409cbe, 0x247aa1]
+  // Open windows between the canopy and the observation deck.
   turned(cabin, 24, [
     [0.625, 0.884, white],
     [0.986, 0.829, (i) => (i % 2 ? white : 0xfad09b)],
@@ -224,8 +201,10 @@ function lookout(b, k, group, anims) {
     [2.043, 0.411, c],
     [2.008, 0.302, 0x133755],
     [1.873, 0.267, 0x87d9de],
-    [1.85, 0.139, (i) => panes[i % 4]],
-    [1.789, -0.229, 0x143552],
+    [0.625, 0.267],
+  ])
+  turned(cabin, 24, [
+    [0.625, -0.321, 0x143552],
     [1.79, -0.285, white],
     [1.949, -0.317, gold],
     [1.932, -0.401, c],
@@ -238,13 +217,7 @@ function lookout(b, k, group, anims) {
     cabin.beam(white, polar(1.792, a, -0.298), polar(1.879, a, 0.311), 0.069)
     const lamp = polar(2.008, a)
     cabin.glow().blob(i % 2 ? gold : red, lamp.x, 0.371, lamp.z, 0.135)
-    if (i % 3 === 0) {
-      const angle = a + PI / 24
-      const reflection = polar(1.839, angle)
-      cabin
-        .glow(0.42)
-        .box(0xffde99, reflection.x, -0.058, reflection.z, 0.043, 0.32, 0.138, -angle, 0, -0.158)
-    }
+    cabin.beam(gold, polar(1.805, a, -0.131), polar(1.805, a + TAU / 24, -0.131), 0.037)
   }
   const m = cabin.mesh()
   group.add(m)
@@ -311,7 +284,6 @@ function orbit(b, k, group, anims) {
     disc.at(p.x, 0, p.z, -a - PI / 2)
     disc.box(gold, 0, 0.026, 0, 0.447, 0.454, 0.352)
     disc.box(red, 0, 0.202, -0.172, 0.422, 0.646, 0.118)
-    rider(disc, 0, 0.353, 0.102, i)
     disc.box(dark, 0, 0.395, 0.24, 0.414, 0.054, 0.049)
     disc.blob(white, 0, -0.193, 0.142, 0.173)
   }

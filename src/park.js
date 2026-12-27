@@ -236,6 +236,7 @@ export function restorePerson(p) {
     departing: undefined,
     seated: undefined,
     train: undefined,
+    seatIndex: undefined,
     resting: undefined,
     leaving: undefined,
     gone: undefined,
@@ -601,7 +602,7 @@ export function connect(s, previous) {
     }
     if (p.route.length || p.approach) p.approach = queueApproach(net, b, p.board)
   }
-  compileOperations(s, net)
+  compileOperations(s, net, goods)
   net.seating = s.objects
     .filter((b) => b.type === 'bench' || b.type === 'umbrella')
     .flatMap((b) => near(b.x, b.z).filter(publicPath))
@@ -913,6 +914,7 @@ function arrive(s, p, net) {
   }
   p.seated = false
   p.train = undefined
+  p.seatIndex = undefined
   p.queuing = false
   plan(s, p, net)
 }

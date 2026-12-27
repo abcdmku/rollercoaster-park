@@ -111,35 +111,27 @@ export class FriendModels {
   }
   draw(view, walker, party, cut) {
     const cam = view.camera
-    let side, front, origin
-    if (party?.paired) {
-      origin = cam.position.clone()
-      front = cam.getWorldDirection(V()).projectOnPlane(cam.up).normalize()
-      side = V().crossVectors(front, cam.up).normalize()
-      // Each row shares a moving anchor. Offset the two eye points left/right.
-      cam.position.addScaledVector(side, party.side * 0.179)
-    }
     for (const f of view.friends || []) {
       const a = this.models.get(f.id),
         { root, legs, arms, label } = a
       const paired = party?.partner && f.pass === party.partner
-      root.visible = !!(paired || a.pose)
+      const seat = f.pass?.seated && view.rideSeats.occupied.get(f.pass.id)
+      root.visible = !!(seat || a.pose)
       if (!root.visible) continue
       let swing = 0
-      if (paired) {
+      if (seat) {
+        seat.matrix.decompose(root.position, root.quaternion, root.scale)
+        if ((cut && root.position.y >= 0) || !view.world.visible) {
+          root.visible = false
+          continue
+        }
         setVisibility(a, 1)
-        root.position
-          .copy(origin)
-          .addScaledVector(side, -party.side * 0.179)
-          .addScaledVector(cam.up, -0.431)
-          .addScaledVector(front, 0.018)
-        root.quaternion.setFromRotationMatrix(
-          new T.Matrix4().makeBasis(side.clone().negate(), V().crossVectors(side, front), front),
-        )
-        root.rotateY(-party.side * 0.32)
-        a.head.rotation.y = -party.side * (view.glance ? 0.9 : 0.18)
-        if (view.glance) cam.lookAt(root.position.clone().addScaledVector(cam.up, 0.388))
-        root.scale.setScalar(0.76)
+        a.head.rotation.y = 0
+        if (paired && view.glance) {
+          cam.lookAt(V(0, 0.54, 0).applyMatrix4(seat.matrix))
+          const local = root.worldToLocal(cam.position.clone())
+          a.head.rotation.y = T.MathUtils.clamp(Math.atan2(local.x, local.z), -1, 1)
+        }
         label.visible = false
       } else {
         const p = a.pose,
@@ -165,8 +157,8 @@ export class FriendModels {
         label.scale.set(h * label.userData.ratio, h, 1)
       }
       for (let i = 0; i < 2; i++) {
-        legs[i].rotation.x = paired ? -1.48 : i ? -swing : swing
-        arms[i].rotation.x = paired ? -1.04 : -legs[i].rotation.x * 0.74
+        legs[i].rotation.x = seat ? -1.43 : i ? -swing : swing
+        arms[i].rotation.x = seat ? -1.04 : -legs[i].rotation.x * 0.74
       }
     }
   }

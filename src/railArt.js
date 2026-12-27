@@ -1,4 +1,4 @@
-import { T, V, white, steel, gold, wood, dark, red, palette, shade, teal } from './kit.js'
+import { T, V, white, steel, gold, wood, dark, red, shade, teal } from './kit.js'
 import { RideKit as Kit } from './rideKit.js'
 import { supportClearance } from './supports.js'
 import { PI } from './park.js'
@@ -309,9 +309,7 @@ export function vehicle(family, index, paint) {
     }
     for (let j = 0; j < 3; j++) {
       let x = 0.37 - 0.37 * j
-      k.box(palette[j * 2], x, 0.329, 0, 0.213, 0.31, 0.25)
-      k.blob(0xffc08d, x, 0.55, 0, 0.237)
-      k.blob(dark, x - 0.021, 0.634, 0, 0.24, 0.127, 0.246)
+      k.box(dark, x, 0.174, 0, 0.282, 0.053, 0.344)
     }
   } else {
     const c = paint || 0xc12823
@@ -333,11 +331,10 @@ export function vehicle(family, index, paint) {
       k.glow(0.54).box(0xffce84, -0.317, 0.694, 0, 0.346, 0.175, 0.519)
       k.box(dark, -0.317, 0.839, 0, 0.479, 0.082, 0.686)
     } else {
-      k.box(c, 0, 0.338, 0, 0.893, 0.21, 0.565)
+      k.box(c, 0, 0.32, 0, 0.893, 0.16, 0.565)
       for (let j of [-1, 1]) {
         k.box(gold, 0, 0.42, j * 0.284, 0.865, 0.057, 0.032)
         for (let x of [-0.392, 0.392]) k.box(white, x, 0.613, j * 0.259, 0.039, 0.404, 0.042)
-        k.blob(0xffc394, j * 0.186, 0.551, 0, 0.221)
       }
       k.box(c, 0, 0.837, 0, 0.958, 0.097, 0.676)
       k.box(white, 0, 0.786, 0, 0.959, 0.049, 0.687)

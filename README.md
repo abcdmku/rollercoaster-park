@@ -36,7 +36,7 @@ Press **X**, click **Walk** by the calendar, or choose **Red flag → Walk as a 
 
 Open **Park guide → Rides** and pick a ride or station. The guide leads you to the back of the line. Choose **Join queue** to walk forward with the other guests. The display shows your position, elapsed wait and fare. If you leave early, you walk to the back of the line. If the line is full, choose **Wait for space** to join once a place opens. **Leave line** or **Esc** cancels the wait for free. **Exit walk** also leaves the line.
 
-You board the first available seat at that station and pay when you board. If the fare rises beyond the amount you accepted, you leave the queue without paying. The camera follows your actual train until you get off at the exit. Multi-station lines let you travel across the park. **Esc** ends a ride early without refunding the fare. The **Ride in front** option in park management still gives a free preview.
+You board the first available seat at that station and pay when you board. If the fare rises beyond the amount you accepted, you leave the queue without paying. Guests keep their outfits and sit in their assigned seats until they get off. Empty seats stay empty. When you follow a guest, you see the ride from their seat on their train. Multi-station lines let you travel across the park. **Esc** ends a ride early without refunding the fare. The **Ride in front** option in park management still gives a free preview.
 
 ### Buy food and drinks
 
