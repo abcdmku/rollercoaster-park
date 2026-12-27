@@ -52,7 +52,7 @@ export class FollowMove {
     b.setFromQuaternion(target.quaternion, 'YXZ')
     b.y = yaw + turn(yaw, b.y)
     b.z = roll + turn(roll, b.z)
-    const pitchTime = this.focus ? smoothstep(t, 0.42, 1) : ease
+    const pitchTime = this.focus ? smoothstep(t, 0.54, 1) : ease
     cam.rotation.set(
       lerp(a.x, b.x, pitchTime),
       lerp(a.y, b.y, turnTime),
@@ -69,6 +69,10 @@ export class FollowMove {
       this.center.lerpVectors(this.focus, target.position, smoothstep(t, 0, 0.68))
       distance = (this.halfHeight * (1 - ease)) / Math.tan(degToRad(cam.fov / 2))
       cam.position.set(0, 0, distance).applyQuaternion(cam.quaternion).add(this.center)
+      // Approach from above head height before settling into the guest's
+      // eyes. Both endpoints retain the original position and velocity.
+      if (target.position.y > 0)
+        cam.position.y += 0.88 * smoothstep(t, 0.36, 0.7) * (1 - smoothstep(t, 0.72, 1))
     } else {
       cam.position.lerpVectors(this.start, target.position, ease)
       cam.position.y += 4 * ease * (1 - ease) * this.lift

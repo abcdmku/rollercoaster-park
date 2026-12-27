@@ -11,6 +11,54 @@ import { guests } from '../src/people.js'
 import { attractions } from '../src/rides.js'
 import { pavingPixels, tileUV } from '../src/paving.js'
 
+test('moving rides refresh their shadows on every step, even after a slow frame', () => {
+  const camera = new T.OrthographicCamera()
+  const shadowMap = { needsUpdate: false }
+  const updates = []
+  const trees = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshBasicMaterial(), 2)
+  trees.userData.forest = [new T.Matrix4(), new T.Matrix4().makeTranslation(12, 0, 7)]
+  const view = Object.assign(Object.create(View.prototype), {
+    s: newPark(),
+    renderer: { shadowMap },
+    world: new T.Group().add(trees),
+    cam: camera,
+    scene: new T.Scene(),
+    sun: new T.DirectionalLight(),
+    fill: new T.HemisphereLight(),
+    lighting: 0,
+    orbitDistance: 85,
+    sky: new T.Group(),
+    peaks: new T.Group(),
+    clouds: new T.Group(),
+    anims: [],
+    players: { prepare() {}, draw() {} },
+    water: { update() {} },
+    rain: { update() {} },
+    setPixelSize() {},
+    animatePeople() {},
+    palette() {
+      updates.push(shadowMap.needsUpdate)
+      shadowMap.needsUpdate = false
+    },
+    treesDirty: true,
+  })
+  view.scene.background = new T.Color()
+  view.scene.fog = new T.Fog(0xffffff)
+  for (const now of [20, 36, 52, 190, 207]) {
+    view.cameraChanged = true
+    view.frame(1 / 60, now)
+    assert.equal(trees.count, 2, 'offscreen trees still cast shadows')
+  }
+  view.cameraChanged = true
+  view.frame(0, 223)
+  assert.deepEqual(updates, [true, true, true, true, true, false])
+  view.s.draft = { reserved: { '12,7': 0 } }
+  view.treesDirty = view.cameraChanged = true
+  view.frame(0, 240)
+  assert.equal(trees.count, 1)
+  assert.equal(updates.at(-1), true)
+})
+
 test('changing projection keeps visible ground cells pickable after orbit and zoom', () => {
   const v = Object.assign(Object.create(View.prototype), {
     s: { land: {} },
@@ -135,7 +183,14 @@ test('walking past a guest fades their outfit, limbs and souvenir together', () 
   const draw = guests(scene, s)
   const parts = () => scene.children.filter((o) => o.count && o.geometry.attributes.guestOpacity)
   draw(0, { x: 0.45, z: 0, floor: 0 }, false)
-  for (const m of parts()) assert.equal(m.geometry.attributes.guestOpacity.getX(0), 1)
+  for (const m of parts()) {
+    assert.ok(m.receiveShadow)
+    assert.equal(m.geometry.attributes.guestOpacity.getX(0), 1)
+  }
+  draw(0, { x: 0, z: 0, floor: 0.7, descending: true }, false)
+  assert.ok(parts().length, 'the guest stays visible from above')
+  draw(0, { x: 0, z: 0, floor: 0.26, descending: true }, false)
+  assert.equal(parts().length, 0, 'the camera cannot enter the head during descent')
   draw(0, { x: 0.28, z: 0, floor: 0 }, false)
   assert.equal(
     parts().reduce((count, m) => count + m.count, 0),

@@ -9,8 +9,10 @@ export function palettePass(renderer, supersample = false) {
   const target = new T.WebGLRenderTarget(1, 1, {
     depthTexture: depth,
     samples: Math.min(4, renderer.capabilities.maxSamples),
-    minFilter: T.NearestFilter,
-    magFilter: T.NearestFilter,
+    // The glow prefilter samples between pixel centres. Interpolate its
+    // coverage so tiny moving bulbs don't alternate between bright and dark.
+    minFilter: T.LinearFilter,
+    magFilter: T.LinearFilter,
   })
   const glow = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
   const screen = new T.Scene(),
@@ -109,7 +111,7 @@ export function palettePass(renderer, supersample = false) {
         float stepZ=r/unit;
         float occ=cavity(uv,vec2(span.x,0.),z,stepZ)+cavity(uv,vec2(0.,span.y),z,stepZ)
           +cavity(uv,span*.46,z,stepZ*.65)+cavity(uv,span*vec2(-.46,.46),z,stepZ*.65);
-        c*=1.-vec3(.117,.105,.08)*min(occ,3.65)*(1.-glow);
+        c*=1.-vec3(.093,.084,.068)*min(occ,3.25)*(1.-glow);
         if(ink){
           vec4 nearZ=vec4(depthAt(uv+vec2(pixel.x,0.)),depthAt(uv-vec2(pixel.x,0.)),
                       depthAt(uv+vec2(0.,pixel.y)),depthAt(uv-vec2(0.,pixel.y)));
@@ -118,11 +120,11 @@ export function palettePass(renderer, supersample = false) {
           float edge=smoothstep(.25,.7,-min(min(d.x,d.y),min(d.z,d.w)));
           if(indexed){
             float seam=smoothstep(.021,.105,-min(min(d.x,d.y),min(d.z,d.w)));
-            c*=1.-(.32*crease+.27*edge+.18*seam)*(1.-glow);
+            c*=1.-(.27*crease+.23*edge+.15*seam)*(1.-glow);
           }else{
             // Stronger key lines on overhangs and a one-pixel sunlit lip.
             float lip=smoothstep(.21,.85,-d.z)*smoothstep(.05,.3,d.w+.12);
-            c*=1.-(.43*crease+.206*edge)*(1.-glow);
+            c*=1.-(.34*crease+.17*edge)*(1.-glow);
             c+=vec3(.076,.061,.028)*lip*(1.-lamps);
           }
         }
@@ -148,7 +150,7 @@ export function palettePass(renderer, supersample = false) {
           vec2 dir=vec2(cos(angle),sin(angle));
           light+=glowAt(dir*3.2)*.066+glowAt(dir*7.2)*.029;
         }
-        c+=light*(indexed?.68:1.34);
+        c+=light*(indexed?.56:1.05);
       }
       float leaves=smoothstep(.02,.14,c.g-max(c.r,c.b)*.88);
       c=pow(max(vec3(0.),c),vec3(.463));

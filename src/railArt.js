@@ -1,4 +1,5 @@
 import { Kit, V, white, steel, gold, wood, dark, red, palette } from './kit.js'
+import { supportClearance } from './supports.js'
 import { PI } from './park.js'
 
 // Construct planks and channel walls from the same moving frame as the vehicle.
@@ -7,6 +8,10 @@ export function railBed(k, frames, family, c) {
     rail = family === 'railway',
     side = water ? 0.43 : 0.34
   const timber = rail ? 0x775743 : 0xa96539
+  const clear = supportClearance(frames, family)
+  const brace = (color, a, b, size) => {
+    if (clear(a, b, size * 0.72)) k.beam(color, a, b, size)
+  }
   let last
   function at(f, x, h) {
     return f.p.clone().addScaledVector(f.right, x).addScaledVector(f.up, h)
@@ -51,27 +56,36 @@ export function railBed(k, frames, family, c) {
     const top = f.p.y - 0.14,
       start = at(f, -side, -0.155),
       end = at(f, side, -0.155)
+    const posts = [-1, 1].map((j) => at(f, j * (side - 0.048), -0.16))
+    if (
+      posts.some((a) => {
+        const foot = a.clone().setY(0.04)
+        return a.y < 0.13 || !clear(foot, a, 0.074, i) || !clear(foot, foot, 0.18, i)
+      }) ||
+      !clear(start, end, 0.084, i)
+    ) {
+      last = null
+      continue
+    }
     k.beam(timber, start, end, 0.117)
-    for (const j of [-1, 1]) {
-      const a = at(f, j * (side - 0.048), -0.14),
-        foot = a.clone()
-      foot.y = 0.04
+    for (const [index, a] of posts.entries()) {
+      const foot = a.clone().setY(0.04)
       k.box(0x9f957e, foot.x, 0.063, foot.z, 0.244, 0.137, 0.244)
       k.beam(timber, foot, a, 0.102)
-      if (!water && last && last.p.distanceTo(f.p) < 1.4) {
-        const prev = at(last, j * (side - 0.048), -0.14),
+      if (!water && last && last.index === i - 4) {
+        const prev = last.posts[index],
           low = prev.clone()
         low.y = 0.06
         const n = Math.max(1, Math.ceil(top / 1.25))
         for (let q = 0; q < n; q++) {
           const pick = (x, y, offset) => x.clone().lerp(y, (q + offset) / n)
-          k.beam(0x653f2a, pick(low, prev, 0.02), pick(foot, a, 0.96), 0.065)
-          k.beam(0xc08b57, pick(foot, a, 0.04), pick(low, prev, 0.98), 0.066)
-          k.beam(wood, pick(low, prev, 0.98), pick(foot, a, 0.98), 0.071)
+          brace(0x653f2a, pick(low, prev, 0.02), pick(foot, a, 0.96), 0.065)
+          brace(0xc08b57, pick(foot, a, 0.04), pick(low, prev, 0.98), 0.066)
+          brace(wood, pick(low, prev, 0.98), pick(foot, a, 0.98), 0.071)
         }
       }
     }
-    last = f
+    last = { posts, index: i }
   }
 }
 export function vehicle(family, index, paint) {

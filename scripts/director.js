@@ -15,8 +15,9 @@ import { gameName } from './identity.js'
   const cut = [0, 126, 276, 405, 555, 708, 804, 908, 1080]
   let seq = -1,
     guest,
-    units,
-    stage = 0
+    wheelSite
+  const transition = 8
+  const tail = []
   const mix = new OfflineAudioContext(2, 36000 * 48, 48000)
   window.prime = async () => {
     sound.enabled = true
@@ -58,9 +59,8 @@ import { gameName } from './identity.js'
     view.trainIndex = 0
     s = newPark('pine')
     if (j === 1) {
-      units = [13, 12, 3, 15].map((id) => s.objects.find((b) => b.id === id))
-      s.objects = s.objects.filter((b) => !units.includes(b))
-      stage = 0
+      wheelSite = s.objects.find((b) => b.id === 3)
+      s.objects = s.objects.filter((b) => b !== wheelSite)
     }
     if (j === 3) s.time = 76
     net = connect(s)
@@ -69,7 +69,10 @@ import { gameName } from './identity.js'
     view.dirty = true
     if (j === 2) {
       guest = s.people.find((g) => g.id === 546)
-      ortho(0.1, 5.5, 1.53, 0.27, 0.55)
+      ortho(0.1, 5.5, 1.92, 0.19, 0.62)
+      view.camera = view.cam
+      view.scene.fog.near = view.orbitDistance + 5
+      view.scene.fog.far = view.orbitDistance + 78
     }
     if (j === 4) {
       view.lighting = 1
@@ -82,14 +85,13 @@ import { gameName } from './identity.js'
       view.lighting = j === 6 ? 1 : 0
       const rocket = net.byId[2]
       rocket.running = true
-      rocket.progress = j === 5 ? 0.183 : 0.64
+      rocket.progress = j === 5 ? 0.197 : 0.64
       if (j === 5) view.riding = 2
     }
     if (j === 7) view.lighting = 2
   }
-  function direct(n) {
+  function direct(n, j) {
     const t = n / 30
-    const j = cut.findLastIndex((f) => f <= n)
     if (j !== seq) {
       reset(j)
       seq = j
@@ -97,29 +99,23 @@ import { gameName } from './identity.js'
     const k = n - cut[j]
     const v = k / (cut[j + 1] - cut[j])
     sound.clock = t
-    const dt = (j === 0 ? 1.28 : j === 5 ? 1.45 : j === 6 ? 0.96 : 1) / 30
+    const dt = (j === 5 ? 0.75 : j === 6 ? 0.84 : 1) / 60
     step(s, net, dt)
     if (j === 0) {
       ortho(0, 0, 0.94 + 0.165 * smooth(v), 0.6 + v * 0.29, 0.57 - 0.07 * v)
     }
     if (j === 1) {
-      ortho(2, -4, 1.61 - 0.25 * v, 0.77 - v * 0.27, 0.64 - 0.06 * v)
-      const frames = [15, 45, 79, 115]
-      if (stage < 4 && k === frames[stage]) {
-        view.hideGhost()
-        const b = units[stage++]
+      ortho(4.8, -5.6, 1.76 - 0.17 * v, 0.7 - v * 0.33, 0.62 - 0.13 * v)
+      if (k === 63) {
+        const b = wheelSite
         build(s, net, b.type, b.x, b.z, b.rot, { ports: b.ports, open: true })
         net = connect(s)
         view.rebuild(s)
         sound.play(buildSound(b.type), 0.85)
       }
-      if (stage < 4 && k >= frames[stage] - 14) {
-        const b = units[stage]
-        view.showGhost(b.type, b.x, b.z, b.rot, true)
-      }
     }
     if (j === 2) {
-      if (k === 13) {
+      if (k === 0) {
         watchGuest(guest)
         sound.play('click')
       }
@@ -128,8 +124,8 @@ import { gameName } from './identity.js'
     if (j === 3)
       walk(
         0,
-        11.55 - 4.6 * v,
-        0.12 + 0.28 * v,
+        15 - 3.25 * v,
+        0.04 + 0.23 * v,
         0.048 - 0.08 * Math.sin(Math.PI * v),
         0.009 * Math.sin(k * 0.25),
       )
@@ -232,11 +228,70 @@ import { gameName } from './identity.js'
     const k = n - cut[seq],
       left = cut[seq + 1] - n
     hud.clearRect(0, 0, 640, 360)
+    if (seq === 1 && k < 76) {
+      const point = (x, z) => {
+        const v = new T.Vector3(wheelSite.x + x, 0.1, wheelSite.z + z).project(view.camera)
+        return [Math.round((1 + v.x) * 320), Math.round((1 - v.y) * 180)]
+      }
+      hud.save()
+      if (k < 63) {
+        hud.globalAlpha = smooth((k - 19) / 12)
+        hud.beginPath()
+        for (const [x, z] of [
+          [-4.5, -2.5],
+          [4.5, -2.5],
+          [4.5, 2.5],
+          [-4.5, 2.5],
+        ])
+          hud.lineTo(...point(x, z))
+        hud.closePath()
+        hud.fillStyle = '#ffed823b'
+        hud.fill()
+        hud.strokeStyle = '#402b1c'
+        hud.lineWidth = 3
+        hud.stroke()
+        hud.strokeStyle = '#ffef87'
+        hud.lineWidth = 1.5
+        hud.stroke()
+      }
+      hud.globalAlpha = smooth((k - 9) / 6) * smooth((76 - k) / 9)
+      const [x, y] = point(0, 0),
+        travel = 1 - smooth((k - 12) / 34)
+      const cursor = [
+        '#',
+        '##',
+        '#o#',
+        '#oo#',
+        '#ooo#',
+        '#oooo#',
+        '#ooooo#',
+        '#oooooo#',
+        '#ooooooo#',
+        '#oooo####',
+        '#oo#oo#',
+        '#o# #oo#',
+        '##  #oo#',
+        '     ##',
+      ]
+      cursor.forEach((row, j) =>
+        [...row].forEach((pixel, i) => {
+          if (pixel !== ' ')
+            rect(
+              x + i * 2 + 124 * travel,
+              y + j * 2 + 55 * travel + 3 * smooth(1 - Math.abs(k - 63) / 4),
+              2,
+              2,
+              pixel === '#' ? '#181522' : '#fffde0',
+            )
+        }),
+      )
+      hud.restore()
+    }
     if (seq === 0) title(274, smooth((k - 10) / 10) * smooth((left - 4) / 10))
     if (seq === 7) title(205, smooth((k - 63) / 12))
     const desc = [
       '',
-      'Build your midway',
+      'Build a Sky Wheel',
       'Follow a guest',
       'Walk in the rain',
       'Sky Wheel',
@@ -247,11 +302,30 @@ import { gameName } from './identity.js'
     if (desc[seq]) label(desc[seq], smooth((k - 3) / 7) * smooth((left - 8) / 8))
     if (seq === 7 && left < 16) rect(0, 0, 640, 360, 'rgba(9,15,24,' + smooth(1 - left / 16) + ')')
     ctx.drawImage(canvas, 0, 0, 1280, 720)
+    if (seq && k < transition) {
+      ctx.globalAlpha = 1 - smooth((k + 0.5) / transition)
+      ctx.drawImage(tail[k * 2], 0, 0, comp.width, comp.height)
+      ctx.globalAlpha = 1
+    }
     ctx.drawImage(lay, 0, 0, 1280, 720)
   }
   window.capture = (n) => {
-    const dt = direct(n)
+    const j = cut.findLastIndex((f) => f <= n)
+    // Continue the outgoing simulation through the dissolve so neither
+    // camera freezes and lighting changes never cut across a single frame.
+    if (seq >= 0 && j !== seq) {
+      for (let i = 0; i < transition * 2; i++) {
+        const frame = n + i / 2
+        view.frame(direct(frame, seq), 500 + (1000 * frame) / 30)
+        const copy = (tail[i] ??= document.createElement('canvas'))
+        copy.width = canvas.width
+        copy.height = canvas.height
+        copy.getContext('2d').drawImage(canvas, 0, 0)
+      }
+    }
+    const dt = direct(n, j)
     view.frame(dt, 500 + (1000 * n) / 30)
+    if (j === 2 && n === cut[j] && view.approach) view.approach.duration = 2650
     sound.update(view, 1)
     paint(n)
     return comp.toDataURL()

@@ -20,7 +20,7 @@ const result = await build({
       enforce: 'pre',
       transform(src, id) {
         if (!id.endsWith('/src/main.js')) return
-        // Drive the live renderer and simulation from the same 30 Hz clock
+        // Drive the live renderer and simulation from the same 60 Hz clock
         // even when recording takes longer than real time.
         if (!src.includes('requestAnimationFrame(frame)') || !src.includes('new View(canvas, s)'))
           throw Error('Game entry point changed. Check the recording hooks.')
@@ -54,14 +54,14 @@ try {
     await document.fonts.ready
     await window.prime()
   })
-  for (let f = 0; f < 1080; f++) {
-    const image = await page.evaluate((n) => window.capture(n), f)
+  for (let f = 0; f < 2160; f++) {
+    const image = await page.evaluate((n) => window.capture(n), f / 2)
     if (errors.length) throw Error(errors.join('\n'))
     writeFileSync(
       frames + '/img' + String(f).padStart(4, '0') + '.png',
       Buffer.from(image.split(',')[1], 'base64'),
     )
-    if (f % 60 === 0) console.log(f, 'of 1080')
+    if (f % 120 === 0) console.log(f, 'of 2160')
   }
   const size = await page.evaluate(() => window.samples())
   const pcm = []
@@ -93,7 +93,7 @@ ffmpeg(
 )
 ffmpeg(
   '-framerate',
-  '30',
+  '60',
   '-i',
   frames + '/img%04d.png',
   '-i',
@@ -113,11 +113,16 @@ ffmpeg(
   '-preset',
   'medium',
   '-crf',
-  '18',
+  '16',
+  // Keep high-frequency pixel art at a consistent quality across frames.
+  '-bf',
+  '0',
+  '-x264-params',
+  'aq-mode=3:qcomp=0.8:ipratio=1.1',
   '-maxrate',
-  '16M',
+  '46M',
   '-bufsize',
-  '24M',
+  '92M',
   '-colorspace',
   'bt709',
   '-color_trc',
@@ -137,5 +142,5 @@ ffmpeg(
   output,
 )
 ffmpeg('-xerror', '-i', output, '-f', 'null', '-')
-copyFileSync(frames + '/img0060.png', 'media/Rollercoaster-Park.png')
+copyFileSync(frames + '/img0120.png', 'media/Rollercoaster-Park.png')
 copyFileSync(output, 'Rollercoaster-Park-Demo.mp4')

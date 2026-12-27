@@ -136,6 +136,7 @@ export function lightScene(view, cut) {
   a.cloudCover.value = grey
   a.lamps.value = env.bulbs + (mode === 0 && !cut ? grey * 0.29 : 0)
   sun.position.fromArray(env.direction)
+  sun.shadow.intensity = [0.78, 0.7, 0.48][mode] * (1 - 0.48 * grey)
   sun.intensity = env.power * (1 - 0.72 * grey)
   sun.color.setHex(env.sun).lerp(overcast, grey * 0.48)
   fill.color.setHex(env.sky)
@@ -209,7 +210,7 @@ export function surface(material, finish = 'paint') {
           ? `
         // Two widths of sheen give painted curved rails and enamel a clear highlight.
         float h=max(0.,dot(reflected,sunVector));
-        float spec=pow(h,22.)*.12+pow(h,100.)*.39;
+        float spec=pow(h,20.)*.10+pow(h,68.)*.22;
         outgoingLight+=sunTint*daylight*sunOnFace*spec*(.32+.68*color);
         outgoingLight+=fresnel*max(N.y+.26,0.)*vec3(.047,.069,.085)*(.3+color);
         float buried=under*(1.-smoothstep(8.7,9.2,-parkPos.y));

@@ -52,11 +52,18 @@ export class View {
     let sun = (this.sun = new T.DirectionalLight(0xfff1d5, 2.32))
     sun.position.set(-17, 34, 13)
     sun.castShadow = true
-    Object.assign(sun.shadow.camera, { top: 32, bottom: -32, left: -32, right: 32, near: 0.5, far: 96 })
+    Object.assign(sun.shadow.camera, {
+      top: 32,
+      bottom: -32,
+      left: -32,
+      right: 32,
+      near: 0.5,
+      far: 96,
+    })
     sun.shadow.mapSize.set(3072, 3072)
     sun.shadow.bias = -0.00019
     sun.shadow.normalBias = 0.024
-    sun.shadow.radius = 1.15
+    sun.shadow.radius = 1.65
     this.fill = new T.HemisphereLight()
     this.scene.add(sun, this.fill)
     this.quickFrames = 0
@@ -235,30 +242,25 @@ export class View {
     this.ghost.rotation.y = (rot * PI) / 2
   }
 
-  cullTrees(all) {
-    let vp = new T.Matrix4().multiplyMatrices(
-      this.camera.projectionMatrix,
-      this.camera.matrixWorldInverse,
-    )
-    let planes = new T.Frustum().setFromProjectionMatrix(vp)
-    let sphere = new T.Sphere(V(), 2.7)
+  updateTrees() {
+    // Off-camera trees still cast shadows and appear in water. Keep the same
+    // instances in every pass and only rewrite the buffers on a design edit.
+    const reserved = this.s.draft?.reserved
+    const pos = V()
     for (let child of this.world.children) {
       let trees = child.userData.forest
       if (!trees) continue
       child.count = 0
       child.userData.reflectedCount = 0
       for (let m of trees) {
-        sphere.center.setFromMatrixPosition(m)
-        sphere.center.y += 1.45
-        const cell = Math.round(sphere.center.x) + ',' + Math.round(sphere.center.z)
-        if (this.s.draft?.reserved?.[cell] !== undefined) continue
-        if (all || planes.intersectsSphere(sphere)) {
-          child.setMatrixAt(child.count++, m)
-          if (m.nearLake) child.userData.reflectedCount++
-        }
+        pos.setFromMatrixPosition(m)
+        if (reserved?.[Math.round(pos.x) + ',' + Math.round(pos.z)] !== undefined) continue
+        child.setMatrixAt(child.count++, m)
+        if (m.nearLake) child.userData.reflectedCount++
       }
       child.instanceMatrix.needsUpdate = true
     }
+    this.treesDirty = false
   }
   frame(dt, now, reduced = false) {
     this.players.prepare(this, now)
@@ -334,7 +336,7 @@ export class View {
       else {
         // Keep the person in sight until the lens actually reaches them.
         const { x, y, z } = this.camera.position
-        observer = { x, z, floor: y - 0.695 }
+        observer = { x, z, floor: y - 0.695, descending: true }
       }
     }
     this.animatePeople(s.time, observer, this.friends?.length)
@@ -351,22 +353,23 @@ export class View {
     this.clouds.position.y = Math.max(0, this.camera.position.y - 9)
     this.clouds.rotation.y = s.time * 0.0014
     const shower = lightScene(this, cut)
-    // Refresh moving ride shadows when the frame rate allows a second geometry pass.
-    // Slow devices keep the bake until a construction edit or lighting change.
+    // Keep moving rides and their shadows on the same simulation frame.
+    // Pausing and orbiting alone can reuse the last shadow map.
     if (dt && now - this.lastFrame < 36 && !cut) this.quickFrames++
     else this.quickFrames = 0
     this.lastFrame = now
-    if (this.quickFrames >= 5 && now - this.lastShadow > 105) this.renderer.shadowMap.needsUpdate = true
-    const shadows = this.renderer.shadowMap.needsUpdate
-    if (shadows) this.lastShadow = now
-    const moved = this.cameraChanged || seat || this.prevRide !== this.riding || shadows
+    if (this.treesDirty) {
+      this.updateTrees()
+      this.renderer.shadowMap.needsUpdate = true
+    }
+    const moved = this.cameraChanged || seat || this.prevRide !== this.riding
     if (moved) {
       this.camera.updateMatrixWorld()
-      this.cullTrees(shadows)
-      this.cameraChanged = shadows
+      this.cameraChanged = false
     }
     atmosphere.roofs.value = this.rain.update(this, shower, reduced)
-    this.water.update(this, moved)
+    this.water.update(this, moved || dt > 0)
+    if (dt && !cut) this.renderer.shadowMap.needsUpdate = true
     this.prevRide = this.riding
     this.palette(this.scene, this.camera, this.scale, !this.noInk, firstPerson)
   }

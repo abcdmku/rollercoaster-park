@@ -283,6 +283,10 @@ function parasol(k, c) {
 // is within arm's reach and finish just before the lens enters the head.
 export function guestOpacity(observer, x, floor, z) {
   if (!observer || Math.abs(floor - observer.floor) > 0.72) return 1
+  if (observer.descending) {
+    const distance = Math.hypot(x - observer.x, z - observer.z, floor - observer.floor)
+    return T.MathUtils.smoothstep(distance, 0.31, 0.69)
+  }
   return T.MathUtils.smoothstep(Math.hypot(x - observer.x, z - observer.z), 0.17, 0.39)
 }
 
@@ -295,6 +299,7 @@ export function guests(scene, s) {
     const kit = new Kit()
     const object = draw(kit) || kit.mesh()
     const inst = new T.InstancedMesh(object.geometry, object.material, 760)
+    inst.receiveShadow = object.geometry !== disc
     inst.frustumCulled = false
     inst.count = 0
     const fade = object.geometry !== disc && new T.InstancedBufferAttribute(new Float32Array(760), 1)

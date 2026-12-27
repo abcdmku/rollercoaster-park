@@ -139,6 +139,7 @@ export function pointer(k, x, y, z, dir) {
   k.at()
 }
 export function drawDraft(view, b, next, active, invalid = false, focus = -1) {
+  view.treesDirty = true
   view.cameraChanged = true
   view.clear(view.site)
   view.site = null

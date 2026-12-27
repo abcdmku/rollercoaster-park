@@ -671,6 +671,21 @@ export const disc = new T.CircleGeometry(0.5, 10).rotateX(-PI / 2)
 export const shadeMaterial = new T.MeshBasicMaterial({
   color: 0x183725,
   transparent: true,
-  opacity: 0.26,
+  opacity: 0.32,
   depthWrite: false,
 })
+// Feather contact shadows in object space, including the instanced guests.
+shadeMaterial.onBeforeCompile = (shader) => {
+  shader.vertexShader =
+    'varying vec2 contactUV;\n' +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\ncontactUV = position.xz;',
+    )
+  shader.fragmentShader =
+    'varying vec2 contactUV;\n' +
+    shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      'diffuseColor.a *= 1. - smoothstep(.18, .49, length(contactUV));\n#include <opaque_fragment>',
+    )
+}

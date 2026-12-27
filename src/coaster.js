@@ -5,6 +5,7 @@ import { carCount, registerTrack } from './operations.js'
 import { railBed, vehicle, spray } from './railArt.js'
 import { platform, brakePost } from './site.js'
 import { count as trainCount, markers, clearAhead, pitch, headOffset } from './blocks.js'
+import { steelSupports } from './supports.js'
 import { steam } from './effects.js'
 import { tunnel, stationHall } from './underground.js'
 const hill = [
@@ -96,8 +97,9 @@ export function coaster(b, k, group, animations, trains) {
       p = curve.getPointAt(u),
       t = curve.getTangentAt(u),
       right = V(-t.z, 0, t.x).normalize()
-    if (main && u > 14 / hill.length && Math.abs(p.x - 0.65) < 2.34 && p.z > 0.83 && p.z < 2.94)
-      right = V(0, 0, -1)
+    const pointIndex = main ? curve.getUtoTmapping(u) * hill.length : -1
+    const loop = pointIndex >= 15 && pointIndex <= 31
+    if (loop) right = V(0, 0, -1)
     if (b.blueprint) {
       const sample = b.points[Math.round(curve.getUtoTmapping(u) * b.points.length) % b.points.length]
       if (sample[4] === 'loop') {
@@ -111,7 +113,7 @@ export function coaster(b, k, group, animations, trains) {
     right.addScaledVector(t, -t.dot(right)).normalize()
     let up = right.clone().cross(t).normalize()
     last = right
-    frames.push({ p, t, right, up })
+    frames.push({ p, t, right, up, id: loop ? 'loop' : undefined })
   }
   // Orient the first upright segment upward, including circuits drawn clockwise.
   if (frames[0].up.y < 0)
@@ -142,11 +144,10 @@ export function coaster(b, k, group, animations, trains) {
       k.glow(0.95).box(i % 2 ? 0xffc44a : 0xffecca, q.x, q.y, q.z, 0.086, 0.082, 0.086)
     }
   }
-  let previous
   if (family !== 'custom') railBed(k, frames, family, c)
   else
     for (let i = 0; i < count; i++) {
-      let { p, right, up } = frames[i],
+      let { p } = frames[i],
         next = frames[i + 1]
       function point(f, x, y) {
         return f.p.clone().addScaledVector(f.right, x).addScaledVector(f.up, y)
@@ -161,50 +162,10 @@ export function coaster(b, k, group, animations, trains) {
         k.beam(col, p, next.p, 0.139, 0.113)
         k.beam(white, point(frames[i], -0.089, 0.066), point(frames[i], 0.089, 0.066), 0.042)
       }
-      if (
-        p.y > 0.3 &&
-        i % 6 === 0 &&
-        frames[i].id !== 'station' &&
-        frames[i].id !== 'loop' &&
-        up.y > 0.18 &&
-        (!main || p.z < 0.83 || p.z > 3.02 || Math.abs(p.x - 0.72) > 2.4)
-      ) {
-        let top = p.clone().addScaledVector(up, -0.18),
-          wide = p.y > 2.6
-        let feet = []
-        for (let j of wide ? [-1, 1] : [0]) {
-          let foot = top.clone().addScaledVector(right, j * (0.28 + p.y * 0.056))
-          foot.y = 0.065
-          feet.push(foot)
-          k.box(0x918e82, foot.x, 0.1, foot.z, 0.328, 0.17, 0.328)
-          k.beam(white, foot, top, 0.147, 0.147, true)
-          k.cyl(dark, foot.x, 0.182, foot.z, 0.14, 0.035, 0.14, 8)
-          k.cyl(steel, foot.x, 0.21, foot.z, 0.106, 0.14)
-          if (wide && previous && previous.top.distanceTo(top) < 2.5) {
-            k.beam(
-              0xdfe7e4,
-              previous.feet[j === 1 ? 1 : 0].clone().lerp(previous.top, 0.22),
-              top.clone().lerp(foot, 0.14),
-              0.078,
-            )
-            k.beam(
-              white,
-              foot.clone().lerp(top, 0.23),
-              previous.top.clone().lerp(previous.feet[j === 1 ? 1 : 0], 0.15),
-              0.065,
-            )
-          }
-        }
-        previous = wide ? { top, feet } : null
-      }
     }
+  if (family === 'custom') steelSupports(k, frames)
   if (main) {
     gardens(k)
-    for (let x of [-1.28, 2.61]) {
-      let z = x > 0 ? 2.44 : 1.35
-      for (let side of [-1, 1])
-        k.beam(white, V(x + side * 0.85, 0.05, z + side * 0.4), V(x, 2.63, z), 0.138, 0.138, true)
-    }
     // Alternating steps beside the chain lift.
     for (let i = 0; i < 45; i++) {
       let { p, right } = frames[i],
