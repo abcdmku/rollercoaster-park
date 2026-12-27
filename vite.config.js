@@ -31,7 +31,14 @@ export default defineConfig({
             '</script>'
           return ''
         })
-        html = html.replace('</body>', () => scripts + '</body>')
+        const soundFiles = {}
+        for (const asset of Object.values(bundle)) {
+          if (asset.type !== 'asset' || !asset.fileName.endsWith('.mp3')) continue
+          const id = asset.names[0].split('/').pop().replace(/\.mp3$/, '')
+          soundFiles[id] = 'data:audio/mpeg;base64,' + Buffer.from(asset.source).toString('base64')
+        }
+        const audio = '<script type="application/json" id="park-audio">' + JSON.stringify(soundFiles) + '</script>'
+        html = html.replace('</body>', () => audio + scripts + '</body>')
         html = html.replace('</head>', '<!--\n' + licenses.replaceAll('--', '- -') + '\n-->\n</head>')
         this.emitFile({ type: 'asset', fileName: 'THIRD-PARTY.txt', source: licenses })
         this.emitFile({ type: 'asset', fileName: 'Rollercoaster-Park.html', source: html })

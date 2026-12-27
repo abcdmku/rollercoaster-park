@@ -11,6 +11,7 @@ import {
   guestPosition,
   interaction,
   look,
+  retraceQueue,
   startWalk,
   tileOf,
   trackVisitor,
@@ -143,9 +144,12 @@ test('the guide and camera enter at the tail, follow the bend and leave on the c
   assert.equal(me.spent, 0)
   camera.attached = null
   assert(!interaction(s, net, camera))
-  assert(walkTo(camera, net, site.at, site.name))
+  assert(retraceQueue(camera, net))
   for (let i = 0; camera.trip && i < 200; i++) walkStep(camera, net, {}, 0.05)
   assert(byGate(net, camera, site.at))
+  assert.equal(interaction(s, net, camera).ride, b)
+  assert(!retraceQueue(camera, net), 'already at the back of the line')
+  assert.equal(camera.trip, null)
 })
 
 test('an invitation gathers everyone at the tail and remote avatars use the live queue pose', () => {

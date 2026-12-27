@@ -149,6 +149,15 @@ export function guideTarget(net, x, z) {
   return site ? site.at : nearestPath(net, x, z)
 }
 
+// Leaving partway through a line walks back to the joining point, where the
+// player can rejoin or carry on along the public path.
+export function retraceQueue(p, net) {
+  const k = key(...tileOf(p))
+  const { sitesByTile, next } = queueGuide(net)
+  const site = sitesByTile[k]
+  return !!site && !!next[k] && walkTo(p, net, site.at, 'the back of the line')
+}
+
 export function nearby(p, net, sites) {
   const [x, z] = tileOf(p)
   const k = key(x, z)

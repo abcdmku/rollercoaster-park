@@ -24,6 +24,7 @@ try {
       }
       createBufferSource() {
         const source = super.createBufferSource()
+        source.addEventListener('ended', () => { source.done = true })
         audio.sources.push(source)
         return source
       }
@@ -43,11 +44,29 @@ try {
   assert.equal(await page.locator('.brand').textContent(), gameName)
   assert.equal(await page.locator('.brand img').count(), 0)
   assert.ok(await page.locator('#name').evaluate((name) => name.scrollWidth <= name.clientWidth))
-  await page.waitForFunction(() => audioCheck.decoded === 16)
+  await page.waitForFunction(() => audioCheck.decoded === 23)
   assert.equal(await page.evaluate(() => audioCheck.sources.length), 0, 'silent until first gesture')
   await page.keyboard.press('Control+s')
-  await page.waitForFunction(() => audioCheck.sources.some((s) => s.loop))
-  assert.equal(await page.evaluate(() => audioCheck.sources.filter((s) => s.loop).length), 6)
+  await page.waitForFunction(() => audioCheck.sources.filter((s) => s.loop && s.buffer.duration < 30).length === 10)
+  const playing = (seconds) => page.waitForFunction((seconds) =>
+    audioCheck.sources.some((s) => s.loop && !s.done && Math.abs(s.buffer.duration - seconds) < 0.1),
+    seconds)
+  await playing(48)
+  await act('menu')
+  await act('music')
+  await page.waitForFunction(() => !audioCheck.sources.some((s) => s.loop && !s.done && s.buffer.duration > 30))
+  assert.equal(await page.evaluate((id) => localStorage.getItem(id + '-ride-music'), gameId), 'off')
+  await act('music')
+  await act('attractions')
+  await page.getByRole('button', { name: /Carousel/ }).click()
+  await act('rideTab:ops')
+  await act('rideMusic:ship')
+  await playing(40)
+  await act('rideMusic:tea')
+  await playing(56)
+  await act('rideMusic:off')
+  await act('rideMusic:carousel')
+  await act('close')
   const name = await page.evaluate((key) => {
     const save = JSON.parse(localStorage.getItem(key))
     save.time = 78
@@ -73,9 +92,9 @@ try {
   assert.equal(await page.locator('[data-act=sound]').innerText(), 'Sound off')
   assert.equal(await page.evaluate(() => audioCheck.decoded), 0)
   await act('sound')
-  await page.waitForFunction(() => audioCheck.decoded === 16)
+  await page.waitForFunction(() => audioCheck.decoded >= 23)
   assert.deepEqual(errors, [])
-  console.log('Game title, rainy walk, 16 sound effects, six loops and persistent mute OK')
+  console.log('Rainy walk, 23 effects, three ride songs, live switching and persistent mute OK')
 } finally {
   await browser.close()
 }

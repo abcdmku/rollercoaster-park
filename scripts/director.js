@@ -25,7 +25,7 @@ import { joinQueue } from './operations.js'
     sound.enabled = true
     sound.clock = 0
     await sound.load(mix)
-    if (Object.keys(sound.buffers).length !== 16) throw new Error('Missing effects')
+    if (Object.keys(sound.buffers).length !== 26) throw new Error('Missing ride audio')
   }
   window.samples = async () => {
     const b = await mix.startRendering()

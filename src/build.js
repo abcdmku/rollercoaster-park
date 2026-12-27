@@ -84,6 +84,7 @@ export function changeDraft(s, net, next) {
 }
 function rideSettings(b) {
   const {
+    music,
     pace,
     cars,
     trainCount,
@@ -96,6 +97,7 @@ function rideSettings(b) {
     lastInspection,
   } = b
   return {
+    music,
     pace,
     cars,
     trainCount,

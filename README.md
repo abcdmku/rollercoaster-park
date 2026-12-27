@@ -4,13 +4,17 @@
 
 [![Rollercoaster Park with Firebolt and Sky Wheel above the midway](media/Rollercoaster-Park.png)](https://abcdmku.github.io/rollercoaster-park/)
 
-Play in a browser with WebGL 2. For offline play, extract the release and open `dist/Rollercoaster-Park.html`. From a source checkout, run `npm ci` and `npm run build` first. The standalone file includes the models, sprites, code, fonts and sound effects and runs offline.
+Play in a browser with WebGL 2. For offline play, extract the release and open `dist/Rollercoaster-Park.html`. From a source checkout, run `npm ci` and `npm run build` first. The standalone file includes the models, sprites, code, fonts, music and sound effects and runs offline.
 
 The starting park has seven operating rides. Select the red Firebolt track and choose **Ride in front**. Drag to look around, then press **Esc** to return. Try the Sky Wheel for a view of the whole plaza.
 
 ## Sound and weather
 
-Click in the park or press a key to start audio. Open the red flag menu and click **Sound** to mute or restore it. The game remembers your choice. The 16 effects generated with Sound include birds, rain, ride motors, crowds, building tools and footsteps. Interface clicks and alerts are synthesized in the browser.
+Click in the park or press a key to start audio. Open the red flag menu and click **Sound** to mute or restore it. The game remembers your choice. The 23 effects generated with Sound include birds, rain, ride machinery, crowds, building tools and footsteps. Interface clicks and alerts are synthesized in the browser.
+
+The carousel, Pirate Ship and Teacups each play their own original tune, also generated with Sound. Open any ride's **Operations** tab to choose a tune or turn it off. The nearest ride with music leads the mix, so tunes don't pile up. **Red flag → Ride music** mutes the tunes on your computer and leaves the ride effects on.
+
+Listen for the chain on a coaster's lift hill, wind on the drops, and brakes as a train pulls in. Timber coasters clatter, trains chuff and whistle, and flumes splash down. Flat rides have their own motor sounds, and Cloud Hopper goes quiet at the top before it falls.
 
 Watch the paths and water as rain sets in. Drops stop at roofs, the pavement shines and you hear splashes when you walk. Guests and friends stay visible until they are close enough to block your view.
 
@@ -28,7 +32,7 @@ Press **X**, click **Walk** by the calendar, or choose **Red flag → Walk as a 
 
 ### Queue for a ride
 
-Open **Park guide → Rides** and pick a ride or station. The guide leads you to the back of the line. Choose **Join queue** to walk forward with the other guests. The display shows your position, elapsed wait and fare. If the line is full, choose **Wait for space** to join once a place opens. **Leave line** or **Esc** cancels the wait for free. **Exit walk** also leaves the line.
+Open **Park guide → Rides** and pick a ride or station. The guide leads you to the back of the line. Choose **Join queue** to walk forward with the other guests. The display shows your position, elapsed wait and fare. If you leave early, you walk to the back of the line. If the line is full, choose **Wait for space** to join once a place opens. **Leave line** or **Esc** cancels the wait for free. **Exit walk** also leaves the line.
 
 You board the first available seat at that station and pay when you board. If the fare rises beyond the amount you accepted, you leave the queue without paying. The camera follows your actual train until you get off at the exit. Multi-station lines let you travel across the park. **Esc** ends a ride early without refunding the fare. The **Ride in front** option in park management still gives a free preview.
 

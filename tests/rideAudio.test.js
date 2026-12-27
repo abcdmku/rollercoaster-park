@@ -1,0 +1,133 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Matrix4, Vector3 } from 'three'
+import { RideMix, rideMusic } from '../src/rideAudio.js'
+import { newPark, connect } from '../src/park.js'
+
+function setup() {
+  const s = newPark('pine')
+  const n = connect(s)
+  const camera = { matrixWorld: new Matrix4(), position: new Vector3(0, 1, 0) }
+  const view = { s, camera, walk: {}, trains: [], cx: 0, cz: 0 }
+  const events = []
+  const mix = new RideMix((...cue) => events.push(cue))
+  const focus = (b) => camera.position.set(b.x, 1, b.z)
+  const find = (type) => n.rides.find((b) => b.type === type)
+  return { view, mix, events, focus, find }
+}
+
+test('music follows the listener and only one open attraction leads the mix', () => {
+  const { view, mix, focus, find } = setup()
+  assert.equal(rideMusic(find('wheel')), 'off')
+  for (const type of ['ship','tea','carousel']) {
+    const b = find(type)
+    b.running = false
+    focus(b)
+    mix.update(view,true,true)
+    assert.equal(mix.track,type)
+    assert.equal(mix.pan,0)
+    const level = mix.level
+    view.camera.position.x += 3
+    mix.update(view,true,true)
+    assert(mix.level < level && mix.pan < 0)
+    b.open = false
+    mix.update(view,true,true)
+    assert.notEqual(mix.track,type)
+    b.open = true
+  }
+  const b = find('carousel')
+  b.music='off'
+  focus(b)
+  mix.update(view,true,true)
+  assert.notEqual(mix.track,'carousel')
+  b.music='tea'
+  view.riding=b.id
+  mix.update(view,true,true)
+  assert.equal(mix.track,'tea')
+  mix.update(view,true,false)
+  assert.equal(mix.level,0)
+  assert.equal(mix.track,'off')
+})
+
+function train(family='custom') {
+  const {view, mix, events, find} = setup()
+  const b = find('rocket')
+  b.type = 'custom'
+  b.blueprint = { family }
+  b.running = true
+  b.progress = 0
+  view.riding = b.id
+  // Other rides in the park add their own faint wind to the mix.
+  view.s.objects = [b]
+  const frame = {id:'chain',t:{y:0.43}}
+  const r = {b,number:0,frames:[frame,frame],train:[{getWorldPosition:(p)=>p.set(0,1,0)}],profile:{speeds:[2.1]},u:0}
+  view.trains.push(r)
+  const advance = (id,slope,speed) => {
+    frame.id=id
+    frame.t.y=slope
+    r.profile.speeds[0]=speed
+    mix.update(view,true,false)
+  }
+  return {b,view,mix,events,r,advance,c:mix.channels}
+}
+
+test('steel trains transition from chain to wind, boost, brake and hold with no repeated one-shots', () => {
+  const {b,view,mix,events,advance,c}=train()
+  advance('chain',.3,2.1)
+  assert(c.chain.level>0 && !c.rush.level)
+  const lift = c.coaster.rate
+  for(let i=0;i<5;i++)advance('rail',-.6,6.8)
+  assert(!c.chain.level && c.rush.level>0 && c.coaster.rate>lift)
+  assert.deepEqual(events.map(([name])=>name),['cheer'])
+  advance('boost',0,11)
+  advance('boost',0,11)
+  assert.equal(events.filter(([name])=>name==='hiss').length,1)
+  for(let i=0;i<6;i++)advance('block',0,1.45)
+  assert.equal(events.filter(([name])=>name==='brakes').length,1)
+  b.held=true
+  advance('block',0,0)
+  assert.equal(c.coaster.level,0)
+  mix.update(view,false,false)
+  b.held=false
+  events.length=0
+  advance('rail',-.6,7)
+  assert.equal(events.length,0)
+  mix.update(view,false,false)
+  assert(Object.values(c).every((v)=>!v.level))
+})
+
+test('timber joints, railway chuffs, departure whistle and splashdown are distinct', () => {
+  const wood=train('timber')
+  wood.advance('rail',0,5)
+  assert(wood.c.timber.level && !wood.c.coaster.level)
+  const rail=train('railway')
+  rail.b.running=false
+  rail.advance('station',0,0)
+  rail.b.running=true
+  rail.advance('rail',0,2)
+  rail.advance('rail',0,2)
+  assert(rail.c.steam.level && !rail.c.coaster.level)
+  assert.deepEqual(rail.events.map(([id])=>id),['whistle'])
+  const water=train('flume')
+  water.advance('rail',-.5,5)
+  water.advance('rail',0,2)
+  water.advance('rail',0,2)
+  assert.equal(water.events.filter(([id])=>id==='splash').length,1)
+  assert(water.c.fountain.level && !water.c.coaster.level)
+})
+
+test('an off-camera train cannot trigger a false brake as the rider changes seats', () => {
+  const {view,mix,events,r,c}=train()
+  r.b.type='rocket'
+  r.b.extraTrains=[{progress:0,running:false}]
+  view.trains.push({...r,number:1,train:[{getWorldPosition:(p)=>p.set(40,1,30)}]})
+  mix.update(view,true,true)
+  assert.equal(c.chain.pan,0)
+  assert(c.chain.level>0)
+  view.trainIndex=1
+  mix.update(view,true,true)
+  assert.equal(events.length,0)
+  r.b.open=false
+  mix.update(view,true,true)
+  assert(!c.chain.level)
+})

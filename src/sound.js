@@ -1,16 +1,21 @@
-import { Vector3 } from 'three'
 import { gameId, readSetting } from './identity.js'
 import { rainfall } from './rain.js'
-import { familyOf } from './families.js'
+import { mechanicalLoops, musicChoices, RideMix } from './rideAudio.js'
 import { goods } from './park.js'
 
-// Inline the effects so opening the standalone game over file:// works.
-const files = import.meta.glob('./audio/*.mp3', { eager: true, query: '?inline', import: 'default' })
-const loops = ['birds', 'crowd', 'rain', 'fountain', 'coaster', 'motor']
-const trainPosition = new Vector3()
+// Hosted parks stream individual files. The offline build includes the same
+// recordings in a data block, outside the JavaScript that runs on startup.
+const files = import.meta.glob('./audio/*.mp3', { eager: true, query: '?no-inline', import: 'default' })
+const embedded = document.getElementById('park-audio')
+const clips = embedded ? JSON.parse(embedded.textContent) : Object.fromEntries(
+  Object.entries(files).map(([path,url]) => [path.split('/').pop().split('.')[0], url]),
+)
+const loops = ['birds', 'crowd', 'rain', ...mechanicalLoops]
+const songs = musicChoices.slice(1).map(([id]) => id)
 const clip = (n) => Math.max(-1, Math.min(1, n))
-const distanceGain = (d, range) => Math.max(0, 1 - d / range) ** 2
 const storage = gameId + '-sound'
+const musicStorage = gameId + '-ride-music'
+const cooldown = { cheer: 7, whistle: 4, brakes: 1.1, hiss: 0.8, creak: 1.2 }
 
 export function buildSound(type) {
   if (type === 'remove') return 'remove'
@@ -23,11 +28,12 @@ export function buildSound(type) {
   return goods[type]?.thrill ? 'rail' : 'hammer'
 }
 
-// One bus per sound family keeps even the busiest parks bounded. The closest
-// operating source determines the level and direction of each mechanical loop.
 export class ParkSound {
   constructor() {
     this.enabled = true
+    this.musicEnabled = true
+    this.mix = new RideMix((...args) => this.play(...args))
+    this.requested = new Set()
     this.buffers = {}
     this.beds = {}
     this.last = {}
@@ -38,6 +44,7 @@ export class ParkSound {
   listen() {
     try {
       this.enabled = readSetting(storage) !== 'off'
+      this.musicEnabled = readSetting(musicStorage) !== 'off'
     } catch {}
     // Opening the system's output device can block the first pointer or key
     // event for hundreds of milliseconds. Prepare it behind the opening
@@ -79,6 +86,13 @@ export class ParkSound {
     this.volume()
     if (this.enabled) this.play('click')
   }
+  toggleMusic() {
+    this.musicEnabled = !this.musicEnabled
+    try {
+      localStorage.setItem(musicStorage, this.musicEnabled ? 'on' : 'off')
+    } catch {}
+    if (!this.musicEnabled && this.ctx) this.music('off', 0, 0)
+  }
   get now() {
     return this.clock ?? this.ctx.currentTime
   }
@@ -86,17 +100,20 @@ export class ParkSound {
     if (this.master)
       this.master.gain.setTargetAtTime(this.enabled && !document.hidden ? 0.8 : 0, this.now, 0.022)
   }
+  async decodeOne(ctx, id) {
+    try {
+      const bytes = await (await fetch(clips[id])).arrayBuffer()
+      return [id, await ctx.decodeAudioData(bytes)]
+    } catch {
+      // One unsupported clip shouldn't disable the rest of the park.
+      return [id, null]
+    }
+  }
   decode(ctx) {
-    return Object.entries(files).map(async ([path, url]) => {
-      const id = path.split('/').pop().split('.')[0]
-      try {
-        const bytes = await (await fetch(url)).arrayBuffer()
-        return [id, await ctx.decodeAudioData(bytes)]
-      } catch {
-        // One unsupported clip shouldn't disable the rest of the park.
-        return [id, null]
-      }
-    })
+    // The deterministic video renderer needs all samples before frame zero.
+    return Object.keys(clips)
+      .filter((id) => this.clock !== null || !songs.includes(id))
+      .map((id) => this.decodeOne(ctx, id))
   }
   async load(ctx, samples = this.decode(ctx)) {
     this.ctx = ctx
@@ -104,7 +121,7 @@ export class ParkSound {
     const limiter = ctx.createDynamicsCompressor()
     limiter.threshold.value = -10
     limiter.ratio.value = 6
-    master.gain.value = 0.8
+    master.gain.value = this.enabled && (!document.hidden || this.clock !== null) ? 0.8 : 0
     master.connect(limiter).connect(ctx.destination)
     await Promise.all(
       samples.map(async (sample) => {
@@ -147,7 +164,7 @@ export class ParkSound {
     src.stop(t + decay)
   }
   play(id, gain = 0.48, rate = 1, pan = 0) {
-    if (!this.ctx || !this.enabled || this.now - (this.last[id] ?? -20) < (id === 'cheer' ? 8 : 0.055))
+    if (!this.ctx || !this.enabled || this.now - (this.last[id] ?? -20) < (cooldown[id] ?? 0.055))
       return
     this.last[id] = this.now
     if (id === 'click') return this.tick(1050, 0.047, 0.085, 'triangle')
@@ -165,76 +182,51 @@ export class ParkSound {
     b.pan.setTargetAtTime(clip(pan), t, 0.085)
     b.src.playbackRate.setTargetAtTime(rate, t, 0.135)
   }
+  music(id, level, pan) {
+    // Decode a tune only when in earshot. Wait for it to be ready before
+    // starting a source, and retire the old source after a short crossfade.
+    if (id !== 'off' && level > 0.004 && !this.buffers[id] && !this.requested.has(id)) {
+      this.requested.add(id)
+      this.decodeOne(this.ctx, id).then(([,buf]) => {
+        if (buf) this.buffers[id] = buf
+      })
+    }
+    const next = level > 0.004 && this.buffers[id] ? id : 'off'
+    const t = this.now
+    if (next !== this.song) {
+      if (this.speaker) {
+        this.speaker.gain.setTargetAtTime(0, t, 0.105)
+        this.speaker.src.stop(t + 0.72)
+      }
+      this.song = next
+      this.speaker = next === 'off' ? null : this.voice(this.buffers[next], 0, 1, pan, true)
+    }
+    if (this.speaker) {
+      this.speaker.gain.setTargetAtTime(level, t, 0.145)
+      this.speaker.pan.setTargetAtTime(clip(pan), t, 0.09)
+    }
+  }
   update(view, speed) {
     if (!this.ctx || !this.enabled || this.now - this.lastMix < 0.045) return
     this.lastMix = this.now
     const { s, walk, riding, camera } = view
     const ground = !!(walk || riding)
-    const x = ground ? camera.position.x : view.cx,
-      z = ground ? camera.position.z : view.cz
     const y = ground ? camera.position.y : 2
     const outside = y < -0.05 || (!ground && view.cut) ? 0.08 : 1
     const rain = rainfall(s) * outside
     const running = speed ? 1 : 0
-    const right = camera.matrixWorld.elements
-    const pan = (px, pz) => ((px - x) * right[0] + (pz - z) * right[8]) / (ground ? 5 : 18)
-    const range = ground ? 12 : 27
-    let fountain = 0,
-      motor = 0,
-      coaster = 0,
-      fp = 0,
-      mp = 0,
-      cp = 0,
-      pitch = 1
-    for (const b of s.objects) {
-      if (b.type === 'fountain') {
-        const gain = distanceGain(Math.hypot(b.x - x, b.z - z, y), range)
-        if (gain > fountain) {
-          fountain = gain
-          fp = pan(b.x, b.z)
-        }
-      } else if (goods[b.type].thrill && b.running && !['rocket', 'junior', 'custom'].includes(b.type)) {
-        const gain = b.id === riding ? 1 : distanceGain(Math.hypot(b.x - x, b.z - z, y), range)
-        if (gain > motor) {
-          motor = gain
-          mp = b.id === riding ? 0 : pan(b.x, b.z)
-        }
-      }
-    }
-    for (const r of view.trains) {
-      const state = r.number ? r.b.extraTrains[r.number - 1] : r.b
-      const aboard = r.b.id === riding && r.number === (view.trainIndex || 0)
-      r.train[0].getWorldPosition(trainPosition)
-      const p = trainPosition
-      const gain = aboard ? 1 : distanceGain(Math.hypot(x - p.x, z - p.z, y - p.y), range)
-      if (!gain) continue
-      const family = familyOf(r.b)
-      const slope = r.frames[Math.floor(r.u * (r.frames.length - 1))].t.y
-      if (!state.running || state.held) continue
-      const balance = aboard ? 0 : pan(p.x, p.z)
-      if (family === 'flume') {
-        if (gain > fountain) {
-          fountain = gain
-          fp = balance
-        }
-      } else if (gain > coaster) {
-        coaster = gain
-        cp = balance
-        pitch = family === 'railway' ? 0.72 : 1.04 - slope * 0.47
-      }
-      if (running && slope < -0.39 && gain > 0.26 && family !== 'railway')
-        this.play('cheer', gain * 0.65, 1, balance)
-    }
-    if (this.rolling && coaster === 0 && riding && running) this.play('brakes', 0.55)
-    this.rolling = coaster === 1
     const far = ground ? 1 : 0.49
     const people = Math.min(1, s.guests / 100)
     this.bed('rain', rain * 0.65 * running)
     this.bed('birds', outside * (1 - rain) * far * (view.lighting === 2 ? 0.025 : 0.16) * running)
     this.bed('crowd', people * (riding ? 0.17 : ground ? 0.41 : 0.24) * outside * running)
-    this.bed('motor', motor * 0.5 * far * running, mp)
-    this.bed('fountain', fountain * 0.58 * far * running, fp)
-    this.bed('coaster', coaster * 0.76 * far * running, cp, pitch)
+    const mix = this.mix
+    mix.update(view, running, this.musicEnabled)
+    for (const id of mechanicalLoops) {
+      const channel = mix.channels[id]
+      this.bed(id, channel.level, channel.pan, channel.rate)
+    }
+    this.music(mix.track, mix.level, mix.pan)
     if (walk && !riding && !view.approach) {
       if (this.foot) {
         const step = Math.hypot(walk.x - this.foot.x, walk.z - this.foot.z)

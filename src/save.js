@@ -18,6 +18,7 @@ import { legacyGateChoices } from './build.js'
 import { newLab, projects, campaigns, objectives } from './management.js'
 import { trackPlan } from './coaster.js'
 import { parkName } from './identity.js'
+import { musicChoices } from './rideAudio.js'
 
 // These lists are all literals in the validator. Split each once rather than
 // allocating a new array for every building and visitor in every snapshot.
@@ -94,7 +95,8 @@ export function decodePark(raw, previous) {
         Object.hasOwn(campaigns, s.campaign.kind) &&
         fields(s.campaign, 'target end arrivals redeemed cost'),
     )
-  const validateOperations = (b) => {
+  const validateOperations = (b, ride) => {
+    if (b.music != null) valid(ride && musicChoices.some(([key]) => key === b.music))
     valid(
       optNum(
         b,
@@ -203,7 +205,7 @@ export function decodePark(raw, previous) {
       [0, 1, 2, 3].includes(b.rot) && (b.progress === undefined || (b.progress >= 0 && b.progress < 1)),
     )
     if (b.ports != null) valid(goods[b.type].thrill && typeof b.ports === 'object')
-    validateOperations(b)
+    validateOperations(b, goods[b.type].thrill)
     valid(b.testing === undefined || typeof b.testing === 'boolean')
     if (b.blueprint) {
       valid(b.type === 'custom' && b.rot === 0 && b.blueprint.x === b.x && b.blueprint.z === b.z)
@@ -370,7 +372,7 @@ export function decodePark(raw, previous) {
   if (s.draft) {
     const previous = s.draft.previous
     if (previous) {
-      validateOperations(previous)
+      validateOperations(previous, true)
       if (previous.otherPorts)
         valid(
           Array.isArray(previous.otherPorts) &&

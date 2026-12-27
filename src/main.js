@@ -1,6 +1,7 @@
 import './style.css'
 import { gameId, readSetting, parkName } from './identity.js'
 import { ParkSound, buildSound } from './sound.js'
+import { musicChoices, rideMusic } from './rideAudio.js'
 import { mapBackground, extent } from './guideMap.js'
 import { byGate } from './outing.js'
 import { memberRows, invitation, meet, followFriend } from './company.js'
@@ -8,6 +9,7 @@ import {
   walkTo,
   startWalk,
   recoverWalk,
+  retraceQueue,
   look,
   tileOf,
   interaction,
@@ -714,8 +716,12 @@ function updateWorld(connected) {
   clearGuide()
   sync()
 }
+function rememberUndo(state) {
+  undoStack.push(state)
+  if (undoStack.length > 20) undoStack.shift()
+}
 function snapshot() {
-  undoStack.push({
+  rememberUndo({
     objects: structuredClone(s.objects),
     paths: { ...s.paths },
     decks: { ...s.decks },
@@ -725,7 +731,6 @@ function snapshot() {
     spent: s.expenses,
     today: s.today,
   })
-  if (undoStack.length > 20) undoStack.shift()
 }
 function undo() {
   if (stepPath && cursor?.count === 0) {
@@ -761,6 +766,14 @@ function undo() {
   }
   let state = undoStack.pop()
   if (!state) return message('No construction to undo')
+  if (state.musicId !== undefined) {
+    const ride = net.byId[state.musicId]
+    if (!ride) return
+    if (state.music == null) delete ride.music
+    else ride.music = state.music
+    if (panel) render()
+    return message('Ride music restored')
+  }
   if (s.draft) {
     let restored = {
       ...s,
@@ -1042,6 +1055,7 @@ function visitFrame(dt) {
       const next = net.links[key(...tileOf(p))]?.find((at) => !net.ports[key(...at)])
       if (next) p.yaw = Math.atan2(next[0] - p.x, p.z - next[1])
       p.pitch = 0.06
+      if (!view.riding) retraceQueue(p, net)
       if (view.riding && end) message('Back on foot · ' + end.name)
       else if (!end || !active(end) || !s.open) message('Ride closed · You left the line')
       else if (end.price > pass.quote) message('Fare increased · You left the line without paying')
@@ -1838,8 +1852,16 @@ function newRideControls(b) {
     html += bar(button('attractions', 'All attractions'), button('sell', 'Demolish', 'bad'))
   } else if (rideTab === 'blocks') html += panels.blockBoard(s, b)
   else if (rideTab === 'ops') {
-    if (g.thrill) html += panels.operations(b, train)
-    else
+    if (g.thrill) {
+      const track = rideMusic(b)
+      html += field(
+        'Ride music',
+        buttons(musicChoices.slice(0, 2), track, 'rideMusic') +
+          buttons(musicChoices.slice(2), track, 'rideMusic') +
+          (!sound.enabled || !sound.musicEnabled ? hint('Muted in your park menu.') : ''),
+      )
+      html += panels.operations(b, train)
+    } else
       html +=
         row('Supply cost per sale', money(Math.max(0, stockCost(b) - Number(benefit(s, 'kitchen'))))) +
         row('Seats', g.seats) +
@@ -2068,7 +2090,11 @@ function render(refresh = false) {
       bar(button('export', 'Export file'), button('import', 'Import file')) +
       bar(button('new', 'New park'), button('help', 'Controls')) +
       bar(button('views', 'View options'), button('lighting', 'Lighting (L)')) +
-      bar(button('sound', 'Sound ' + (sound.enabled ? 'on' : 'off')), button('home', 'Reset view'))
+      bar(
+        button('sound', 'Sound ' + (sound.enabled ? 'on' : 'off')),
+        button('music', 'Ride music ' + (sound.musicEnabled ? 'on' : 'off')),
+        button('home', 'Reset view'),
+      )
   } else if (panel === 'help') {
     title = 'Controls'
     html =
@@ -2532,6 +2558,12 @@ function act(command) {
   if (constructionAction(a, v, b)) return
   if (a === 'undo') return undo()
   if (a === 'rideTab') rideTab = v
+  if (a === 'rideMusic') {
+    if (!goods[b?.type]?.thrill || !musicChoices.some(([id]) => id === v) || rideMusic(b) === v) return
+    rememberUndo({ musicId: b.id, music: b.music })
+    b.music = v
+    return render()
+  }
   if (a === 'status') {
     if (v === 'open' && !b.access) throw Error(b.accessError || 'Connect the queue and exit to paths')
     if (v !== 'closed' && b.broken) throw Error('This ride needs a mechanic')
@@ -2579,6 +2611,10 @@ function act(command) {
   if (a === 'map') $('.minimap').classList.toggle('big')
   if (a === 'sound') {
     sound.toggle()
+  }
+  if (a === 'music') {
+    sound.toggleMusic()
+    return render()
   }
   if (a === 'gates') {
     s.open = !s.open
