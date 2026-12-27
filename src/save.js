@@ -1,0 +1,339 @@
+import { goods, jobs, scenarios, isPath, inPark, cells, connect, key } from './park.js'
+import { design, report, validateDesign, belowMap, stationIssue } from './track.js'
+import { trainLimit, count, vehicles, validSeparation, stationHeight } from './blocks.js'
+import { gateChoices } from './build.js'
+import { newLab, projects, campaigns, objectives } from './management.js'
+import { trackPlan } from './coaster.js'
+import { parkName } from './identity.js'
+
+// Reject invalid files before replacing the active simulation or passing data to the renderer.
+export function decodePark(raw) {
+  const fail = () => {
+    throw Error('Invalid park file')
+  }
+  const valid = (condition) => {
+    if (!condition) fail()
+  }
+  const num = (n) => Number.isFinite(n) && Math.abs(n) < 1e12
+  const id = (n) => Number.isSafeInteger(n) && n > 0
+  const text = (n) => typeof n === 'string' && n.length <= 240
+  const coords = (c) => Array.isArray(c) && c.length === 2 && c.every(Number.isInteger) && inPark(...c)
+  const tile = (k) => {
+    let c = k.split(',').map(Number)
+    return coords(c) && key(...c) === k
+  }
+  const fields = (obj, keys) => keys.split(' ').every((k) => num(obj[k]))
+  const optNum = (o, keys) => keys.split(' ').every((k) => o[k] === undefined || num(o[k]))
+  valid(typeof raw === 'string' && raw.length < 8000000)
+  const s = JSON.parse(raw)
+  if (s?.name) s.name = parkName(s)
+  valid(
+    s?.version === 1 &&
+      text(s.mode) &&
+      (Object.hasOwn(scenarios, s.mode) || s.mode === 'challenge') &&
+      text(s.name),
+  )
+  if (s.mode === 'challenge' || s.mode === 'pier' || s.challenge) {
+    const c = s.challenge
+    valid(
+      c &&
+        text(c.goal) &&
+        Object.hasOwn(objectives, c.goal) &&
+        fields(c, 'target days') &&
+        c.days >= 1 &&
+        c.days <= 720 &&
+        c.target > 0,
+    )
+  }
+  s.lab ??= newLab(false)
+  const l = s.lab
+  const known = (id) => text(id) && Object.hasOwn(projects, id)
+  valid(Array.isArray(l.done) && l.done.every(known) && new Set(l.done).size === l.done.length)
+  valid(
+    [0, 1, 2, 3].includes(l.budget) &&
+      (l.target === '' || (known(l.target) && !l.done.includes(l.target))),
+  )
+  valid(
+    l.progress &&
+      typeof l.progress === 'object' &&
+      Object.entries(l.progress).every(([k, p]) => known(k) && num(p) && p >= 0),
+  )
+  if (s.campaign)
+    valid(
+      text(s.campaign.kind) &&
+        Object.hasOwn(campaigns, s.campaign.kind) &&
+        fields(s.campaign, 'target end arrivals redeemed cost'),
+    )
+  const validateOperations = (b) => {
+    valid(
+      optNum(
+        b,
+        'distance elapsed runSeconds turn lastWait maxWait maxSpeed testTime loading supplies dispatches lastInspection',
+      ),
+    )
+    valid(b.carColor === undefined || (text(b.carColor) && /^#[0-9a-f]{6}$/i.test(b.carColor)))
+    valid([undefined, 0, 1, 2].includes(b.pace) && [undefined, 1, 2, 3, 4].includes(b.laps))
+    valid([undefined, 0, 3, 7, 14].includes(b.inspect) && [undefined, 0, 0.5, 1].includes(b.minLoad))
+    valid(
+      b.trainCount === undefined ||
+        (Number.isInteger(b.trainCount) && b.trainCount >= 1 && b.trainCount <= 6),
+    )
+    valid(b.cars === undefined || (Number.isInteger(b.cars) && b.cars >= 2 && b.cars <= 8))
+  }
+  valid(
+    fields(
+      s,
+      'time next fee rating cash debt ads guests sales arrivals expenses today yesterday spawn goal',
+    ),
+  )
+  valid(typeof s.open === 'boolean' && id(s.next) && s.time >= 0 && s.time < 1e9)
+  valid(fields(s.revenue, 'gates rides shops'))
+  valid(
+    Array.isArray(s.people) &&
+      s.people.length < 760 &&
+      Array.isArray(s.objects) &&
+      s.objects.length <= 4225,
+  )
+  valid(s.paths?.['0,20'] && Object.entries(s.paths).every(([k, t]) => tile(k) && text(t) && isPath(t)))
+  valid(
+    Object.entries(s.land).every(
+      ([k, l]) =>
+        tile(k) &&
+        Number.isInteger(l.h) &&
+        l.h >= -2 &&
+        l.h <= 5 &&
+        ['sand', 'grass', 'water'].includes(l.kind),
+    ),
+  )
+  valid(Array.isArray(s.litter) && s.litter.length <= 760 && s.litter.every(coords))
+  valid(
+    Array.isArray(s.history) &&
+      s.history.length <= 30 &&
+      s.history.every((r) => fields(r, 'day cash attendance profit')),
+  )
+  valid(
+    Array.isArray(s.log) && s.log.length <= 40 && s.log.every((e) => text(e.message) && text(e.when)),
+  )
+  let ids = new Set(),
+    occupied = new Set(),
+    underground = new Set(),
+    portKeys = new Set()
+  for (let o of [...s.objects, ...s.people]) {
+    valid(id(o.id) && o.id < s.next && !ids.has(o.id) && text(o.name) && coords([o.x, o.z]))
+    ids.add(o.id)
+  }
+  for (let b of s.objects) {
+    valid(
+      text(b.type) &&
+        Object.hasOwn(goods, b.type) &&
+        ['rides', 'shops', 'park', 'scenery'].includes(goods[b.type].group),
+    )
+    valid(
+      fields(b, 'rot price spent rides income condition') &&
+        optNum(b, 'progress elapsed') &&
+        typeof b.open === 'boolean',
+    )
+    valid(b.color === undefined || (text(b.color) && /^#[0-9a-f]{6}$/i.test(b.color)))
+    valid(
+      [0, 1, 2, 3].includes(b.rot) && (b.progress === undefined || (b.progress >= 0 && b.progress < 1)),
+    )
+    if (b.ports) {
+      valid(goods[b.type].thrill && typeof b.ports === 'object')
+      for (let c of [b.ports.in, b.ports.out])
+        valid(
+          c === null ||
+            (Array.isArray(c) &&
+              c.length === 3 &&
+              coords(c.slice(0, 2)) &&
+              [0, 1, 2, 3].includes(c[2]) &&
+              s.paths[key(...c)]),
+        )
+    }
+    validateOperations(b)
+    valid(b.testing === undefined || typeof b.testing === 'boolean')
+    if (b.blueprint) {
+      valid(b.type === 'custom' && b.rot === 0 && b.blueprint.x === b.x && b.blueprint.z === b.z)
+      let t = design(b.blueprint)
+      valid(
+        t.closed &&
+          t.stops.length <= 5 &&
+          !stationIssue(s, b.blueprint, t) &&
+          t.samples.every((p) => p[1] >= -8 && p[1] <= 12.1),
+      )
+      b.blocks = t.blocks
+      b.foot = t.foot
+      b.points = t.points
+      b.clearance = t.clearance
+      b.metrics = report(t)
+      b.buried = belowMap(s, t)
+      valid((b.stops?.length || 0) === t.stops.length)
+      b.stops = t.stops.map((stop, i) => ({ ...stop, ports: b.stops[i].ports }))
+      valid(
+        b.dock === undefined || (Number.isInteger(b.dock) && b.dock >= 0 && b.dock <= t.stops.length),
+      )
+      if (b.stops.length) {
+        valid(!!b.ports)
+        b.laps = 1
+      }
+    } else if (b.type === 'custom') {
+      valid(b.rot === 0 && Array.isArray(b.points) && b.points.length >= 4 && b.points.length <= 64)
+      valid(
+        b.points.every(([x, y, z]) => coords([b.x + x, b.z + z]) && num(y) && y >= 0.75 && y <= 7.75),
+      )
+      valid(b.points[0][0] === 0 && b.points[0][2] === 0)
+      b.foot = trackPlan(b.points.map(([x, y, z]) => [b.x + x, y, b.z + z])).options.foot
+    } else delete b.points
+    if (!b.blueprint) {
+      delete b.blocks
+      delete b.stops
+      delete b.buried
+    }
+    valid(count(b) <= trainLimit(b))
+    valid(
+      (b.extraTrains === undefined || Array.isArray(b.extraTrains)) &&
+        (b.extraTrains?.length || 0) === count(b) - 1,
+    )
+    if (count(b) > 1) {
+      for (const t of vehicles(b)) {
+        valid(
+          fields(t, 'progress loading turn dock travel') &&
+            Number.isInteger(t.dock) &&
+            t.dock >= 0 &&
+            t.dock <= (b.stops?.length || 0),
+        )
+        valid(
+          t.progress >= 0 &&
+            t.progress < 1 &&
+            t.loading >= 0 &&
+            t.travel >= 0 &&
+            typeof t.running === 'boolean',
+        )
+      }
+      valid(validSeparation(b))
+    }
+    if (b.ports)
+      for (const [i, st] of [b, ...(b.stops || [])].entries()) {
+        valid(st.ports && typeof st.ports === 'object')
+        for (const c of [st.ports.in, st.ports.out]) {
+          if (c === null) continue
+          valid(
+            Array.isArray(c) &&
+              c.length === 3 &&
+              coords(c.slice(0, 2)) &&
+              [0, 1, 2, 3].includes(c[2]) &&
+              s.paths[key(...c)],
+          )
+          valid(gateChoices(b, i).some((slot) => slot.join(',') === c.join(',')))
+          if (stationHeight(b, i) < 0) {
+            const d = s.decks?.[key(...c)]
+            if (d)
+              valid(!d.rise && Math.abs(d.low * 0.38 - b.blueprint.base - stationHeight(b, i)) <= 0.2)
+          }
+          valid(!portKeys.has(key(...c)))
+          portKeys.add(key(...c))
+        }
+      }
+    if (!b.blueprint) {
+      delete b.clearance
+      delete b.metrics
+    }
+    for (let c of cells(b)) {
+      const set = b.buried?.[key(...c)] !== undefined ? underground : occupied
+      valid(coords(c) && !set.has(key(...c)))
+      set.add(key(...c))
+    }
+  }
+  const rides = new Map(s.objects.map((b) => [b.id, b]))
+  if (s.passes !== undefined) {
+    valid(Array.isArray(s.passes) && s.passes.length <= 8)
+    const owners = new Set()
+    for (const p of s.passes) {
+      valid(text(p.pass) && /^[a-zA-Z0-9-]{1,50}$/.test(p.pass) && !owners.has(p.pass))
+      owners.add(p.pass)
+      valid(id(p.id) && p.id < s.next && !ids.has(p.id) && coords([p.x, p.z]))
+      ids.add(p.id)
+      valid(
+        fields(p, 'wallet spent visits hunger thirst happy nausea thrill quote dir seed board target') &&
+          optNum(p, 'joined wait position') &&
+          p.wallet >= 0 &&
+          p.wallet <= 60 &&
+          p.quote >= 0,
+      )
+      valid(Number.isInteger(p.board) && p.board >= 0 && p.board <= 5 && !(p.seated && p.queuing))
+      valid(!p.queuing || num(p.joined))
+      valid(p.party === undefined || (id(p.party) && (p.queuing || p.seated)))
+      const b = rides.get(p.target)
+      if (b) {
+        valid(
+          p.queuing || p.seated ? !!goods[b.type].thrill : ['burger', 'ice', 'drink'].includes(b.type),
+        )
+        if (p.seated) valid(Number.isInteger(p.train) && p.train >= 0 && p.train < count(b))
+      }
+      p.route = []
+      p.u = 0
+      delete p.voucher
+      if (p.line !== undefined) valid(Array.isArray(p.line) && p.line.length === 2 && p.line.every(num))
+    }
+  }
+  for (let p of s.people) {
+    valid(p.pass === undefined && p.party === undefined)
+    if (!p.seated || !rides.has(p.target)) delete p.train
+    if (p.train !== undefined)
+      valid(Number.isInteger(p.train) && p.train >= 0 && p.train < count(rides.get(p.target) || {}))
+    valid(p.job === '' || (text(p.job) && Object.hasOwn(jobs, p.job)))
+    valid(
+      fields(p, 'u dir age seed visits spent happy thirst hunger energy thrill') &&
+        optNum(p, 'wait target last service'),
+    )
+    valid(Number.isInteger(p.seed) && p.seed >= 0 && Array.isArray(p.route) && p.route.every(coords))
+    p.wallet ??= Math.max(0, 65 - p.spent)
+    p.nausea ??= 0
+    if (p.board !== undefined) valid(Number.isInteger(p.board) && p.board >= 0 && p.board <= 5)
+    if (p.queuing) p.joined ??= s.time
+    valid(optNum(p, 'joined wallet nausea tasks voucher campaignEnd'))
+    if (p.patrol) valid(coords([p.patrol.x, p.patrol.z]) && [3, 6, 10].includes(p.patrol.radius))
+    valid(p.thought === undefined || text(p.thought))
+    valid(p.type === undefined)
+  }
+  if (s.decks)
+    valid(
+      Object.entries(s.decks).every(
+        ([k, d]) =>
+          s.paths[k] &&
+          Number.isInteger(d.low) &&
+          d.low >= -18 &&
+          d.low + d.rise >= -18 &&
+          d.low + d.rise <= 10 &&
+          d.low <= 10 &&
+          [-1, 0, 1].includes(d.rise) &&
+          [0, 1, 2, 3].includes(d.dir),
+      ),
+    )
+  const net = connect(s)
+  if (s.draft) {
+    const previous = s.draft.previous
+    if (previous) {
+      validateOperations(previous)
+      if (previous.otherPorts)
+        valid(
+          Array.isArray(previous.otherPorts) &&
+            previous.otherPorts.length <= 5 &&
+            previous.otherPorts.every(
+              (g) =>
+                g &&
+                [g.in, g.out].every(
+                  (c) => c === null || (Array.isArray(c) && c.length === 3 && coords(c.slice(0, 2))),
+                ),
+            ),
+        )
+      valid(id(previous.id) && previous.id < s.next && !ids.has(previous.id))
+      valid(text(previous.name) && text(previous.color) && /^#[0-9a-f]{6}$/i.test(previous.color))
+      valid(fields(previous, 'price rides income condition') && previous.ports)
+      for (let c of [previous.ports.in, previous.ports.out])
+        valid(c === null || (Array.isArray(c) && c.length === 3 && coords(c.slice(0, 2))))
+    }
+    valid(!validateDesign(s, net, s.draft))
+    s.draft.reserved = design(s.draft).clearance
+  }
+  return { s, net }
+}

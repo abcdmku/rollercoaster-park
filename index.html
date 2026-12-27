@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+    <title>Rollercoaster Park</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+      #park {
+        width: 100vw;
+        height: 100dvh;
+        image-rendering: pixelated;
+        touch-action: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="park" aria-label="Rollercoaster Park 3D view"></canvas>
+    <div id="ui"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,76 @@
+import { chromium } from 'playwright'
+import { pathToFileURL } from 'node:url'
+import assert from 'node:assert/strict'
+import { gameName, gameId } from '../src/identity.js'
+
+const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+try {
+  const page = await browser.newPage({ viewport: { width: 900, height: 640 } })
+  const errors = []
+  page.setDefaultTimeout(50000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text().slice(0, 300))
+  })
+  // Exercise the browser's real decoder and keep a count of voices started.
+  await page.addInitScript(() => {
+    const Native = window.AudioContext
+    const audio = (window.audioCheck = { decoded: 0, sources: [] })
+    window.AudioContext = class extends Native {
+      async decodeAudioData(...args) {
+        const result = await super.decodeAudioData(...args)
+        if (result.duration > 0) audio.decoded++
+        return result
+      }
+      createBufferSource() {
+        const source = super.createBufferSource()
+        audio.sources.push(source)
+        return source
+      }
+    }
+  })
+  const act = (name) =>
+    page
+      .locator('[data-act="' + name + '"]:visible')
+      .first()
+      .click()
+  await page.goto(pathToFileURL(process.cwd() + '/dist/Rollercoaster-Park.html').href)
+  assert.equal(await page.title(), gameName)
+  await page.evaluate(() => document.fonts.ready)
+  assert.equal(await page.locator('.brand').textContent(), gameName)
+  assert.equal(await page.locator('.brand img').count(), 0)
+  assert.ok(await page.locator('#name').evaluate((name) => name.scrollWidth <= name.clientWidth))
+  await page.keyboard.press('Control+s')
+  await page.waitForFunction(() => audioCheck.decoded === 16)
+  assert.equal(await page.evaluate(() => audioCheck.sources.filter((s) => s.loop).length), 6)
+  const name = await page.evaluate((key) => {
+    const save = JSON.parse(localStorage.getItem(key))
+    save.time = 78
+    localStorage.setItem(key, JSON.stringify(save))
+    return save.name
+  }, gameId + '-save-v1')
+  assert.equal(name, gameName)
+  await act('menu')
+  await act('load')
+  await act('restore')
+  await page.keyboard.press('x')
+  await page.locator('.walk-hud').waitFor()
+  await page.keyboard.down('w')
+  await page.waitForFunction(() => audioCheck.sources.some((s) => !s.loop))
+  await page.keyboard.up('w')
+  await page.screenshot({ path: 'checks/weather-walk.png' })
+  await page.keyboard.press('x')
+  await act('menu')
+  await act('sound')
+  assert.equal(await page.evaluate((id) => localStorage.getItem(id + '-sound'), gameId), 'off')
+  await page.reload()
+  await act('menu')
+  assert.equal(await page.locator('[data-act=sound]').innerText(), 'Sound off')
+  assert.equal(await page.evaluate(() => audioCheck.decoded), 0)
+  await act('sound')
+  await page.waitForFunction(() => audioCheck.decoded === 16)
+  assert.deepEqual(errors, [])
+  console.log('Standalone title, rainy walk, 16 sound effects, six loops and persistent mute OK')
+} finally {
+  await browser.close()
+}

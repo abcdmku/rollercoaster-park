@@ -1,0 +1,672 @@
+import {
+  Kit,
+  T,
+  V,
+  white,
+  dark,
+  wood,
+  gold,
+  steel,
+  red,
+  teal,
+  shade,
+  lit,
+  canopy,
+  fence,
+  ring,
+  pennant,
+  polar,
+} from './kit.js'
+import { PI, TAU, goods, rng, height, ground, key, near, LIMIT } from './park.js'
+import { trestle } from './site.js'
+import { beacon, boat } from './effects.js'
+import { Lake } from './water.js'
+// Group little clusters of lighter and darker leaves in local model space.
+import { surface } from './lighting.js'
+const foliage = surface(lit.clone(), 'foliage')
+const lightLeaves = foliage.onBeforeCompile
+foliage.onBeforeCompile = (shader) => {
+  lightLeaves(shader)
+  shader.vertexShader =
+    'varying vec3 leafPosition;\n' +
+    shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\nleafPosition=position;',
+    )
+  shader.fragmentShader =
+    'varying vec3 leafPosition;\n' +
+    shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+    #include <color_fragment>
+    vec3 cell=floor(leafPosition*13.);
+    float leaf=fract(dot(fract(cell*vec3(.121,.213,.433)),cell.yzx+13.6));
+    vec3 patchID = floor(leafPosition*5.);
+    float cluster=fract(dot(fract(patchID*vec3(.146,.241,.442)),patchID.zxy+9.89));
+    diffuseColor.rgb *= .60+.65*leaf+.35*cluster;
+  `,
+    )
+}
+import { paving, tileUV } from './paving.js'
+import { basement, excavations, passage } from './underground.js'
+export function landscape(s, scene, anims) {
+  const uv = []
+  const holes = excavations(s),
+    sub = new Kit()
+  let land = new Kit(),
+    detail = new Kit(),
+    lake = new Lake(),
+    rand = rng(278)
+  const grass = [0x80c450, 0x7bc34c, 0x80c850, 0x7dca4a, 0x80c549, 0x79c248]
+  const stone = [0x81847a, 0x9a967f, 0xb4ac90, 0x999684]
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)]
+  for (let x = -45; x <= 45; x++)
+    for (let z = -45; z <= 45; z++) {
+      let i = key(x, z),
+        y = height(s, x, z),
+        kind = ground(s, x, z).kind,
+        water = kind === 'water'
+      let c = water ? 0x1bb5cf : kind === 'sand' ? 0xf8d486 : pick(grass)
+      let edges = near(x, z),
+        h = water ? y - 0.18 : y
+      let outer = Math.max(Math.abs(x), Math.abs(z)) > LIMIT
+      if (outer) c = shade(c, 0.83)
+      if (water)
+        c = edges.some((a) => ground(s, ...a).kind !== 'water')
+          ? 0x45b8bb
+          : pick([0x2189b5, 0x1e90b8, 0x1d93b7])
+      let min = Math.min(
+        h - 0.05,
+        ...edges.map((a) => height(s, ...a) - (ground(s, ...a).kind === 'water' ? 0.18 : 0)),
+      )
+      const start = land.p.length
+      if (holes.has(i)) {
+        land.box(0x382e37, x, h - 2.5, z, 1, 0.12, 1)
+        for (let [a, b] of edges)
+          if (!holes.has(key(a, b)) && !holes.corridor.has(key(a, b))) {
+            let dx = a - x,
+              dz = b - z
+            detail.box(
+              0x826452,
+              x + dx * 0.491,
+              h - 1.25,
+              z + dz * 0.491,
+              dx ? 0.025 : 1,
+              2.5,
+              dz ? 0.025 : 1,
+            )
+            detail.box(
+              0xbca081,
+              x + dx * 0.49,
+              h + 0.027,
+              z + dz * 0.49,
+              dx ? 0.084 : 1,
+              0.1,
+              dz ? 0.084 : 1,
+            )
+          }
+      } else if (water) lake.tile(s, x, h, z)
+      else
+        land.face(
+          c,
+          V(x - 0.5, h, z - 0.5),
+          V(x - 0.5, h, z + 0.5),
+          V(x + 0.5, h, z + 0.5),
+          V(x + 0.5, h, z - 0.5),
+        )
+      if (!holes.has(i) && min < h - 0.06) {
+        land.box(0xa07142, x, (h + min) / 2 - 0.05, z, 1, h - min + 0.03, 1)
+        land.box(water ? c : shade(c, 0.78), x, h - 0.045, z, 1, 0.086, 1)
+      }
+      tileUV(land, uv, start, x, z, kind)
+      if (!holes.has(i) && water && rand() < 0.7) {
+        if (rand() < 0.15) {
+          detail.cyl(0x70b340, x, h + 0.012, z, 0.13, 0.02)
+          detail.cyl(0x67a734, x + 0.21, h + 0.012, z - 0.11, 0.11, 0.02)
+          detail.blob(0xff9bb8, x, h + 0.07, z, 0.115)
+        }
+      }
+      if (!holes.has(i) && !water && !s.paths[i]) {
+        if (rand() < 0.42 && kind === 'grass') {
+          let a = x + rand() - 0.5,
+            b = z + rand() - 0.5
+          for (let k = 0; k < 3; k++) {
+            let m = a + k * 0.064
+            detail.face(
+              k === 1 ? 0xb5df51 : 0x59a239,
+              V(m - 0.022, h, b),
+              V(m + 0.02, h, b),
+              V(m + rand() * 0.1 - 0.04, h + 0.05 + rand() * 0.055, b + 0.025),
+            )
+          }
+        }
+        if (rand() < 0.064 && kind === 'grass')
+          for (let n = 0; n < 5; n++)
+            detail.box(
+              n % 2 ? white : 0xffda31,
+              x + rand() * 0.47,
+              h + 0.027,
+              z + rand() * 0.4,
+              0.052,
+              0.06,
+              0.056,
+            )
+        for (let [ex, ez] of edges)
+          if (ground(s, ex, ez).kind === 'water') {
+            for (let j = 0; j < 3; j++) {
+              let offset = j * 0.34 - 0.34
+              let dx = x + (ex - x) * 0.5 + (ez - z) * offset,
+                dz = z + (ez - z) * 0.5 + (ex - x) * offset
+              detail.blob(
+                pick(stone),
+                dx,
+                y - 0.06,
+                dz,
+                0.23 + rand() * 0.46,
+                0.23 + rand() * 0.32,
+                0.3 + rand() * 0.27,
+              )
+              if (rand() < 0.22)
+                for (let l = 0; l < 5; l++)
+                  detail.cyl(
+                    0x629e30,
+                    dx + rand() * 0.18 - 0.09,
+                    y + 0.14,
+                    dz + rand() * 0.16 - 0.1,
+                    0.042,
+                    0.32 + rand() * 0.4,
+                    0,
+                    4,
+                  )
+            }
+          }
+      }
+      let path = s.paths[i]
+      if (!path) continue
+      let plank = path === 'plank',
+        queue = path === 'queue',
+        brick = path === 'brick'
+      let color = plank
+        ? 0xd49352
+        : queue
+          ? 0xa0cee4
+          : brick
+            ? 0xd58359
+            : pick([0xedd19d, 0xf1d49e, 0xf1d5a2, 0xf0d29b])
+      if (s.decks?.[i]) {
+        const deck = s.decks[i],
+          floor = Math.min(deck.low, deck.low + deck.rise) * 0.38
+        if (floor < y - 0.01) {
+          trestle(sub, x, z, deck, color, floor - 0.15, s)
+          passage(detail, s, x, z, deck, h)
+        } else trestle(detail, x, z, deck, color, h, s)
+        continue
+      }
+      const pavingStart = land.p.length
+      land.box(plank ? wood : 0xc18b59, x, h / 2 + y / 2 + 0.014, z, 1, y - h + 0.064, 1)
+      land.box(color, x, y + 0.058, z, 0.995, 0.036, 0.995)
+      tileUV(land, uv, pavingStart, x, z, path)
+      if (plank || brick) {
+        for (let j = 0; j < 5; j++) {
+          const row = z - 0.405 + j * 0.2
+          detail.box(plank ? 0x713f29 : 0xf0b38a, x, y + 0.078, row - 0.094, 1, 0.008, 0.017)
+          if (brick) {
+            const shift = j % 2 ? 0.25 : 0
+            for (let a of [-0.49, 0.01])
+              detail.box(0xf2b385, x + a + shift, y + 0.078, row, 0.018, 0.008, 0.179)
+          } else {
+            detail.box(0xf9b765, x, y + 0.08, row - 0.071, 0.98, 0.007, 0.012)
+            for (let side of [-1, 1])
+              detail.box(0x714027, x + side * 0.388, y + 0.08, row, 0.029, 0.008, 0.024)
+          }
+        }
+      }
+      for (let [a, b] of edges) {
+        let dx = a - x,
+          dz = b - z,
+          side = s.paths[key(a, b)]
+        if (side && !((plank || queue) && side !== path)) continue
+        let u = x + dx * 0.473,
+          v = z + dz * 0.473
+        if (!side)
+          detail.box(
+            plank ? wood : queue ? white : 0xf7ecbc,
+            u,
+            y + 0.085,
+            v,
+            dx ? 0.08 : 0.993,
+            0.065,
+            dz ? 0.08 : 0.993,
+          )
+        if (!side && !plank && !queue) {
+          detail.box(
+            0x976d42,
+            u + dx * 0.046,
+            y + 0.041,
+            v + dz * 0.046,
+            dx ? 0.024 : 1,
+            0.103,
+            dz ? 0.024 : 1,
+          )
+        }
+        if (!side && (plank || queue)) {
+          if (plank && water && (x + z) % 3 === 0) {
+            detail.box(0x633f2a, u, y + 0.262, v, 0.122, 0.972, 0.122)
+            detail.box(0xe09334, u, y + 0.715, v, 0.196, 0.072, 0.196)
+            detail.glow().box(0xffc467, u, y + 0.859, v, 0.152, 0.22, 0.152)
+            detail.cyl(0x305363, u, y + 1.027, v, 0.192, 0.122, 0.061, 4)
+            detail.blob(gold, u, y + 1.113, v, 0.094)
+          }
+          fence(
+            detail,
+            V(u + dz * 0.5, y + 0.09, v + dx * 0.5),
+            V(u - dz * 0.5, y + 0.09, v - dx * 0.5),
+            plank ? wood : 0x2d669f,
+            0.38,
+            1,
+          )
+        }
+      }
+    }
+  land.face(0x73a340, V(-180, -12, -180), V(-180, -12, 180), V(180, -12, 180), V(180, -12, -180))
+  let g = land.mesh(paving)
+  while (uv.length < (land.p.length / 3) * 2) uv.push(0.25, 0.25)
+  g.geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  g.castShadow = false
+  g.userData.noMirror = true
+  scene.add(g, detail.mesh())
+  basement(scene, s, sub)
+  return lake.build(scene)
+}
+export function tree(k, type, seed, distant = false) {
+  let r = rng(seed),
+    pine = type === 'pine',
+    pink = type === 'pink'
+  k.cyl(0x74422a, 0, 0.52, 0, 0.115, 1.04, 0.073, 6)
+  let c = pine
+    ? [0x116347, 0x19783e, 0x258745, 0x1a7247][seed % 4]
+    : pink
+      ? 0xf98aa9
+      : [0x61ad24, 0x4c9e24, 0x369138, 0x6eae21][seed % 4]
+  if (pine) {
+    for (let j = 0; j < 4; j++) {
+      let radius = 0.72 - j * 0.104
+      k.cyl(shade(c, 0.68 + 0.235 * j), 0, 0.93 + j * 0.418, 0, radius, 1.07 - j * 0.038, 0, 8)
+      if (distant) continue
+      for (let i = 0; i < 6; i++) {
+        let a = (i * TAU) / 6 + j * 0.1
+        k.cyl(
+          shade(c, 0.69 + 0.216 * j + r() * 0.12),
+          Math.cos(a) * radius * 0.66,
+          0.66 + 0.434 * j,
+          Math.sin(a) * radius * 0.66,
+          radius * 0.38,
+          0.56,
+          0,
+          5,
+        )
+      }
+    }
+  } else {
+    for (let j = 0; j < 8; j++) {
+      let a = (TAU * j) / 7,
+        h = 0.92 + r() * 0.55,
+        radius = 0.35 + r() * 0.2
+      k.blob(
+        shade(c, 0.65 + (h - 0.92) * 0.91),
+        Math.cos(a) * radius,
+        h,
+        Math.sin(a) * radius,
+        0.92 + r() * 0.42,
+        0.98 + r() * 0.25,
+        1.02,
+      )
+    }
+    k.blob(shade(c, 1.22), 0, 1.68, 0, 1.4, 1.29, 1.42)
+    if (distant) return
+    for (let i = 0; i < 33; i++) {
+      let a = (i * TAU) / 13,
+        b = r() * 0.93 + 0.12,
+        rad = 0.99 * Math.sin(b * PI * 0.52)
+      let x = rad * Math.sin(a),
+        z = rad * Math.cos(a),
+        y = 2.17 - b * b * 1.04
+      k.blob(
+        shade(c, 1.35 + r() * 0.59 - b * 0.83),
+        x,
+        y,
+        z,
+        0.23 + r() * 0.25,
+        0.289 + r() * 0.237,
+        0.23 + r() * 0.21,
+      )
+    }
+    for (let j = 0; j < 10; j++)
+      k.blob(
+        shade(c, 1.15 + r() * 0.4),
+        r() * 1.17 - 0.61,
+        1.64 + r() * 0.38,
+        r() * 1.06 - 0.5,
+        0.5,
+        0.52,
+        0.54,
+      )
+  }
+}
+export function prop(k, type, r) {
+  switch (type) {
+    case 'lighthouse': {
+      k.cyl(0x716761, 0, 0.161, 0, 1.45, 0.322, 1.3, 12)
+      for (let i = 0; i < 6; i++) {
+        let w = 1.18 - 0.085 * i
+        k.cyl(i % 2 ? red : white, 0, 0.7 + i * 0.764, 0, w, 0.766, w - 0.085, 16)
+        for (let j = 0; j < 4; j++) {
+          let v = polar(w - 0.019, (PI / 2) * j)
+          k.glow(0.68).box(
+            0xffbd53,
+            v.x * 1.06,
+            0.669 + i * 0.764,
+            v.z * 1.06,
+            0.029,
+            0.198,
+            0.103,
+            (-PI / 2) * j,
+          )
+          k.box(dark, v.x, 0.67 + i * 0.764, v.z, 0.077, 0.282, 0.198, (-PI / 2) * j)
+        }
+      }
+      k.box(0x56372c, 0, 0.718, 1.121, 0.568, 0.837, 0.092)
+      k.box(0x177482, 0, 0.703, 1.168, 0.439, 0.744, 0.063)
+      k.box(white, 0, 1.187, 1.136, 0.694, 0.135, 0.38)
+      k.blob(gold, 0.127, 0.719, 1.207, 0.077)
+      for (let i = 0; i < 3; i++)
+        k.box(0xb9afa2, 0, 0.112 - i * 0.085, 1.38 + i * 0.166, 0.76, 0.343, 0.254)
+      k.cyl(dark, 0, 4.956, 0, 1.04, 0.185, 1.048, 16)
+      k.glow(0.88).cyl(0xffcb57, 0, 5.52, 0, 0.587, 0.992, 0.587, 12)
+      for (let j = 0; j < 12; j++) {
+        let a = (j * PI) / 6,
+          v = polar(0.616, a),
+          w = polar(1.01, a)
+        k.cyl(dark, v.x, 5.52, v.z, 0.041, 1.056)
+        k.cyl(white, w.x, 5.253, w.z, 0.026, 0.422)
+      }
+      ring(k, white, 1.005, 5.459, 0.052, 12)
+      k.cyl(red, 0, 6.283, 0, 0.892, 0.63, 0.117, 12)
+      k.blob(gold, 0, 6.604, 0, 0.278)
+      pennant(k, 0, 6.69, 0)
+      break
+    }
+    case 'sailboat': {
+      const c = [red, teal, 0x275cbf, 0xff8b1a][Math.floor(r() * 4)]
+      k.box(c, 0, 0.159, 0, 1.72, 0.394, 0.86)
+      for (let j of [-1, 1]) {
+        k.box(white, 0, 0.351, j * 0.426, 1.71, 0.103, 0.076)
+        k.box(c, 0.969 * j, 0.275, 0, 0.573, 0.319, 0.78, 0, 0, 0.421 * j)
+        k.box(white, 0.969 * j, 0.421, 0, 0.569, 0.1, 0.827, 0, 0, 0.421 * j)
+      }
+      k.cyl(wood, 0, 1.694, 0, 0.037, 2.761, 0.026)
+      for (let i = 0; i < 5; i++) {
+        const p = (t) => V(0, 0.667 + t * 2.237, 0),
+          q = (t) => V((1 - t) * 1.095, 0.667 + t * 2.237, 0.103 * (1 - t))
+        k.face(i === 3 ? c : white, p(i / 5), q(i / 5), q((i + 1) / 5), p((i + 1) / 5))
+      }
+      k.face(c, V(-0.091, 0.842, 0.053), V(-0.145, 2.8, 0.053), V(-1.192, 0.885, 0.182))
+      pennant(k, 0, 2.755, 0, c, 0.621)
+      break
+    }
+    case 'hut': {
+      const c = [red, teal, 0x475cb1, gold][Math.floor(r() * 4)]
+      k.box(white, 0, 0.59, 0, 0.897, 1.16, 0.92)
+      k.box(c, 0, 0.543, 0.466, 0.53, 1.082, 0.073)
+      k.blob(gold, 0.16, 0.583, 0.514, 0.086)
+      for (let j of [-1, 1]) {
+        k.box(c, 0.224 * j, 1.264, 0, 0.616, 0.079, 1.067, 0, 0, -0.57 * j)
+        for (let i = -2; i <= 2; i++) k.box(c, 0.448 * j, 0.536, i * 0.186, 0.049, 1.068, 0.095)
+      }
+      break
+    }
+    case 'picket':
+      fence(k, V(-0.5, 0, 0), V(0.5, 0, 0), white, 0.55, 4)
+      for (let j = 0; j < 4; j++) k.cyl(white, -0.5 + j * 0.25, 0.596, 0, 0.07, 0.092, 0, 4)
+      break
+    case 'bunting':
+      for (let i of [-1, 1]) k.cyl(0x704525, 0.47 * i, 0.88, 0, 0.04, 1.76)
+      for (let i = 0; i < 4; i++) {
+        let pos = (t) => V(-0.49 + t * 0.245, 1.76 - 0.164 * Math.sin((t * PI) / 4), 0)
+        k.beam(dark, pos(i), pos(i + 1), 0.033)
+        k.face(
+          [red, gold, teal, white][i],
+          pos(i + 0.03),
+          pos(i + 0.97),
+          pos(i + 0.5).add(V(0, -0.293, 0.049)),
+        )
+      }
+      break
+    case 'arch':
+      for (let sign of [-1, 1]) {
+        k.box(white, 0.412 * sign, 0.63, 0, 0.132, 1.26, 0.221)
+        k.box(white, 0.412 * sign, 0.166, 0, 0.242, 0.33, 0.31)
+      }
+      for (let j = 0; j < 10; j++) {
+        let a = (PI * j) / 10
+        let x = 0.43 * Math.cos(a),
+          y = 1.265 + 0.42 * Math.sin(a)
+        k.blob(0x39842a, x, y, 0, 0.39, 0.406, 0.474)
+        k.blob(j % 2 ? 0xff3366 : 0xffe0ab, x, y, 0.205, 0.122)
+      }
+      break
+    case 'flowers': {
+      for (let a of [-0.477, 0.477]) {
+        k.box(white, 0, 0.127, a, 0.96, 0.167, 0.045)
+        k.box(white, a, 0.127, 0, 0.045, 0.167, 0.96)
+      }
+      k.box(0x618733, 0, 0.08, 0, 0.99, 0.15, 0.99)
+      k.box(0x338037, 0, 0.146, 0, 0.93, 0.12, 0.93)
+      let col = [0xff3b34, 0xffb901, 0xf84291, 0xdf252b, 0xfff9bd][Math.floor(r() * 5)]
+      for (let i = 0; i < 19; i++) {
+        let x = r() * 0.82 - 0.41,
+          z = r() * 0.82 - 0.41
+        k.blob(i % 4 ? col : i % 8 ? 0xffd312 : white, x, 0.23 + r() * 0.07, z, 0.15, 0.14, 0.16)
+      }
+      break
+    }
+    case 'hedge':
+      k.box(0x2d8026, 0, 0.26, 0, 0.95, 0.52, 0.95)
+      for (let a of [-0.22, 0.22])
+        for (let b of [-0.22, 0.22]) k.blob(0x43982c, a, 0.52, b, 0.71, 0.4, 0.71)
+      break
+    case 'lamp':
+      k.cyl(dark, 0, 0.09, 0, 0.185, 0.179, 0.156, 8)
+      k.cyl(dark, 0, 0.2, 0, 0.126, 0.4, 0.076, 6)
+      for (const h of [0.194, 0.41, 1.05, 1.482]) k.cyl(gold, 0, h, 0, h < 0.4 ? 0.136 : 0.087, 0.038)
+      for (const sign of [-1, 1]) {
+        k.beam(0x284c57, V(0, 1.168, 0), V(0.261 * sign, 1.383, 0), 0.028)
+        k.beam(dark, V(0, 1.386, 0), V(0.342 * sign, 1.386, 0), 0.041)
+        k.blob(gold, 0.342 * sign, 1.386, 0, 0.07)
+        const x = 0.279 * sign
+        k.box(dark, x, 1.299, 0, 0.023, 0.21, 0.023)
+        k.cyl(wood, x, 1.036, 0, 0.079, 0.179, 0.153, 8)
+        k.cyl(0x2b6328, x, 1.121, 0, 0.179, 0.075, 0.185, 8)
+        for (let j = 0; j < 7; j++) {
+          const a = (j * TAU) / 7
+          k.blob(
+            j % 2 ? 0xff3458 : 0xffd844,
+            x + 0.124 * Math.cos(a),
+            1.169 + 0.038 * Math.sin(a * 3),
+            0.124 * Math.sin(a),
+            0.113,
+          )
+        }
+      }
+      k.cyl(0x244654, 0, 0.93, 0, 0.051, 1.48, 0.038, 7)
+      k.cyl(gold, 0, 1.57, 0, 0.105, 0.068)
+      k.glow().cyl(0xffd685, 0, 1.77, 0, 0.125, 0.36, 0.181, 6)
+      k.cyl(0x284c57, 0, 2, 0, 0.245, 0.16, 0.06, 6)
+      k.blob(gold, 0, 2.13, 0, 0.112)
+      for (let i of [-1, 1]) k.box(dark, 0.13 * i, 1.77, 0.035, 0.024, 0.36, 0.028)
+      break
+    case 'flag':
+      k.cyl(white, 0, 1, 0, 0.039, 2)
+      pennant(k, 0, 1.54, 0, red)
+      k.box(0x209de8, 0.17, 1.44, 0, 0.34, 0.49, 0.04)
+      k.box(gold, 0.17, 1.34, 0, 0.35, 0.082, 0.046)
+      break
+    case 'bench':
+      for (let i of [-0.31, 0.31]) {
+        k.box(dark, i, 0.14, 0, 0.07, 0.27, 0.31)
+        k.box(dark, i, 0.39, -0.155, 0.06, 0.35, 0.045)
+      }
+      for (let i = 0; i < 3; i++) k.box(0xc2652b, 0, 0.26, -0.1 + i * 0.112, 0.97, 0.065, 0.097)
+      for (let i = 0; i < 2; i++) k.box(0xe38939, 0, 0.43 + i * 0.115, -0.137, 0.97, 0.1, 0.045)
+      break
+    case 'bin':
+      k.cyl(teal, 0, 0.28, 0, 0.192, 0.56, 0.209, 8)
+      k.cyl(dark, 0, 0.54, 0, 0.211, 0.135)
+      k.cyl(0x14826a, 0, 0.635, 0, 0.236, 0.087, 0.19)
+      break
+    case 'rock':
+      k.blob(0x939483, 0.04, 0.18, 0, 0.95, 0.72, 0.86)
+      k.blob(0xa6a397, -0.3, 0.12, 0.31, 0.61, 0.46, 0.51)
+      break
+    case 'umbrella':
+      k.cyl(wood, 0, 0.395, 0, 0.46, 0.084)
+      k.cyl(white, 0, 0.74, 0, 0.046, 1.46)
+      for (let i = 0; i < 4; i++) {
+        let { x, z } = polar(0.58, (i * PI) / 2)
+        k.cyl(wood, x, 0.21, z, 0.174, 0.12)
+        k.cyl(steel, x, 0.095, z, 0.053, 0.19)
+      }
+      canopy(k, r() < 0.5 ? red : teal, 1.2, 0.8, 0.38, 10)
+      break
+  }
+}
+export function fountain(k) {
+  k.cyl(0xc99059, 0, 0.185, 0, 1.46, 0.37, 1.48, 24)
+  ring(k, 0x885235, 1.456, 0.1, 0.081, 24)
+  ring(k, 0xffebad, 1.459, 0.153, 0.04, 24)
+  ring(k, 0x986035, 1.479, 0.31, 0.048, 24)
+  for (let i = 0; i < 48; i++) {
+    const a = (i * TAU) / 48,
+      p = polar(1.462, a)
+    k.box(i % 2 ? teal : 0x186496, p.x, 0.23, p.z, 0.045, 0.13, 0.166, -a)
+    k.box(i % 2 ? white : gold, p.x * 1.019, 0.23, p.z * 1.019, 0.035, 0.069, 0.069, -a, PI / 4)
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = (i * TAU) / 12,
+      p = polar(0.218, a)
+    k.cyl(0xffd68d, p.x, 0.883, p.z, 0.038, 0.683, 0.046, 6)
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = (i * TAU) / 6
+    const spray = (t) => polar(1.242 - 0.348 * t, a, 0.49 + 0.77 * t * (1 - t))
+    for (let j = 0; j < 6; j++)
+      k.glow(0.283).beam(j % 3 ? 0x89f5ff : white, spray(j / 6), spray((j + 1) / 6), 0.028)
+    k.blob(gold, 1.255 * Math.cos(a), 0.472, 1.255 * Math.sin(a), 0.151)
+  }
+  ring(k, gold, 0.737, 1.308, 0.067, 16)
+  k.cyl(0xffefcb, 0, 0.373, 0, 1.52, 0.155, 1.52, 16)
+  k.glow(0.44).cyl(0x32ccec, 0, 0.453, 0, 1.315, 0.035, 1.315, 16)
+  k.cyl(white, 0, 0.863, 0, 0.289, 0.83, 0.162, 10)
+  k.cyl(0xf8d093, 0, 1.23, 0, 0.22, 0.25, 0.72, 14)
+  k.cyl(white, 0, 1.37, 0, 0.746, 0.111, 0.746, 14)
+  k.cyl(0x48cdf6, 0, 1.45, 0, 0.69, 0.06, 0.69, 14)
+  k.cyl(0xfff1c9, 0, 1.63, 0, 0.175, 0.39, 0.13)
+  k.blob(gold, 0, 1.89, 0, 0.33)
+  for (let j = 0; j < 10; j++)
+    for (let i = 0; i < 8; i++) {
+      let pos = (v) => polar(0.61 + 0.52 * v, (j * PI) / 5, 1.48 + 0.32 * v - 1.335 * v * v)
+      k.glow(0.39).beam(i % 3 ? 0x86e4fb : white, pos(i / 8), pos((i + 1) / 8), 0.048)
+    }
+}
+export function decorations(s, scene, anims) {
+  let k = new Kit(),
+    drops = new Kit(),
+    r = rng(513),
+    groups = {},
+    trees = ['pine', 'oak', 'pink'],
+    shadows = []
+  function plant(x, y, z, type, seed, scale) {
+    const distant = Math.max(Math.abs(x), Math.abs(z)) > LIMIT
+    const id = type + seed + (distant ? '_edge' : '')
+    if (!groups[id]) {
+      let temp = new Kit()
+      tree(temp, type, seed + 20, distant)
+      groups[id] = { matrices: [], geo: temp.mesh().geometry }
+    }
+    let m = new T.Matrix4()
+      .makeRotationY(r() * TAU)
+      .scale(V(scale, scale, scale))
+      .setPosition(x, y, z)
+    groups[id].matrices.push(m)
+    shadows.push([x, y, z, scale * 1.7])
+  }
+  for (let b of s.objects) {
+    if (goods[b.type].group !== 'scenery') continue
+    let { x, z, type } = b,
+      y = height(s, x, z),
+      random = rng(b.id * 137)
+    if (trees.includes(type)) plant(x, y, z, type, b.id % 4, 0.67 + random() * 0.57)
+    else {
+      k.at(x, y, z, (b.rot * PI) / 2)
+      if (type === 'lighthouse') beacon(scene, anims, x, y, z)
+      if (type === 'sailboat') {
+        const vessel = new Kit()
+        prop(vessel, type, random)
+        boat(scene, anims, vessel, x, y, z, (b.rot * PI) / 2)
+      } else if (type === 'fountain') {
+        fountain(k)
+        drops.at(x, y, z)
+        for (let i = 0; i < 33; i++) {
+          let a = polar(0.82 + r() * 0.44, r() * TAU)
+          drops.blob(i % 2 ? white : 0x83ddff, a.x, 0.48 + r() * 0.17, a.z, 0.105, 0.18, 0.105)
+        }
+        for (let j = 0; j < 5; j++) {
+          let a = polar(0.17, (j * TAU) / 5)
+          drops.blob(0x91f1ff, a.x, 1.85 + r() * 0.19, a.z, 0.09, 0.52, 0.09)
+        }
+      } else prop(k, type, random)
+      if (type !== 'flowers') shadows.push([x, y, z, type === 'fountain' ? 3.45 : 1])
+    }
+  }
+  for (let x = -45; x <= 45; x += 2)
+    for (let z = -45; z <= 45; z += 2) {
+      if (Math.max(Math.abs(x), Math.abs(z)) >= 34 && r() < 0.74)
+        plant(x + r(), 0, z + r(), r() < 0.65 ? 'pine' : 'oak', Math.floor(r() * 4), 0.87 + r() * 0.86)
+    }
+  // The mirror only needs trees close to a shoreline. Keep those instances first.
+  const coastal = new Set()
+  for (const [cell, l] of Object.entries(s.land)) {
+    if (l.kind !== 'water') continue
+    const [x, z] = cell.split(',').map(Number)
+    if (near(x, z).every((p) => ground(s, ...p).kind === 'water')) continue
+    for (let a = x - 7; a <= x + 7; a++) for (let b = z - 7; b <= z + 7; b++) coastal.add(key(a, b))
+  }
+  for (let { geo, matrices } of Object.values(groups)) {
+    for (const m of matrices)
+      m.nearLake = coastal.has(key(Math.round(m.elements[12]), Math.round(m.elements[14])))
+    matrices.sort((a, b) => Number(b.nearLake) - Number(a.nearLake))
+    let mesh = new T.InstancedMesh(geo, foliage, matrices.length)
+    matrices.forEach((m, i) => mesh.setMatrixAt(i, m))
+    mesh.userData.forest = matrices
+    mesh.userData.reflectedCount = matrices.filter((m) => m.nearLake).length
+    mesh.frustumCulled = false
+    mesh.castShadow = mesh.receiveShadow = true
+    scene.add(mesh)
+  }
+  let f = drops.mesh()
+  anims.push((t) => (f.position.y = 0.075 * Math.sin(t * 6)))
+  scene.add(k.mesh(), f)
+  let blobs = new T.InstancedMesh(disc, shadeMaterial, shadows.length)
+  blobs.userData.noMirror = true
+  shadows.forEach(([x, y, z, size], i) =>
+    blobs.setMatrixAt(i, new T.Matrix4().makeScale(size, 1, size * 0.88).setPosition(x, y + 0.012, z)),
+  )
+  scene.add(blobs)
+}
+export const disc = new T.CircleGeometry(0.5, 10).rotateX(-PI / 2)
+export const shadeMaterial = new T.MeshBasicMaterial({
+  color: 0x183725,
+  transparent: true,
+  opacity: 0.26,
+  depthWrite: false,
+})

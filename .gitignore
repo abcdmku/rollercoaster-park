@@ -1,0 +1,11 @@
+node_modules/
+dist/
+checks/*.png
+checks/*.log
+checks/*.zip
+checks/*.html
+checks/demo/
+checks/pack-check/
+/*.zip
+/*.bundle
+/*.mp4

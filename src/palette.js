@@ -1,0 +1,191 @@
+import { T } from './kit.js'
+import { colorCube } from './visitorPalette.js'
+import { atmosphere } from './lighting.js'
+
+// Keep silhouettes sharp. Only luminous fragments are filtered at reduced resolution.
+export function palettePass(renderer) {
+  const depth = new T.DepthTexture(1, 1, T.UnsignedIntType)
+  const target = new T.WebGLRenderTarget(1, 1, {
+    depthTexture: depth,
+    minFilter: T.NearestFilter,
+    magFilter: T.NearestFilter,
+  })
+  const glow = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
+  const screen = new T.Scene(),
+    camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  const size = new T.Vector2(),
+    delta = new T.Vector2()
+  const vertexShader = `varying vec2 tex;
+    void main(){tex=uv;gl_Position=vec4(position.xy,0.,1.);}`
+  const uniforms = {
+    image: { value: target.texture },
+    zMap: { value: depth },
+    halo: { value: glow.texture },
+    pixel: { value: delta },
+    scale: { value: 1 },
+    clip: { value: new T.Vector2() },
+    perspective: { value: false },
+    ink: { value: true },
+    indexed: { value: false },
+    swatches: { value: null },
+    lamps: atmosphere.lamps,
+  }
+  const prefilter = new T.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    depthTest: false,
+    depthWrite: false,
+    fragmentShader: `varying vec2 tex;
+    uniform sampler2D image;
+    uniform vec2 pixel;
+    vec3 bright(vec2 coord){
+      vec4 c=texture2D(image,coord);
+      return c.rgb*(1.-c.a);
+    }
+    void main(){
+      vec3 c=vec3(0.);
+      for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++)c+=bright(tex+vec2(float(i),float(j))*pixel);
+      gl_FragColor=vec4(c/9.,1.);
+    }`,
+  })
+  const material = new T.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader: `varying vec2 tex;
+    uniform sampler2D image, zMap, halo;
+    uniform vec2 pixel,clip;
+    uniform float scale,lamps;
+    uniform bool perspective,ink,indexed;
+    uniform highp sampler3D swatches;
+    vec3 nearestColor(vec3 c){
+      return texture(swatches,(clamp(c,0.,1.)*31.+.5)/32.).rgb;
+    }
+    // 4x4 ordered dots stay locked to the same pixels as the silhouettes.
+    float bayer(vec2 p){
+      const float dots[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+      ivec2 cell=ivec2(mod(floor(p),4.));
+      return (dots[cell.x+4*cell.y]+.5)/16.;
+    }
+    vec3 retroColor(vec3 c,vec2 p){
+      float lum=dot(c,vec3(.30,.49,.21));
+      c=clamp((mix(vec3(lum),c,1.075)-.45)*1.04+.45,0.,1.);
+      vec3 a=nearestColor(c);
+      // Search along the quantization error, then use the closest mixture of
+      // the two shades. Avoid speckling flat paint with distant colours.
+      vec3 b=nearestColor(c+(c-a)*1.1);
+      vec3 d=b-a;
+      float dist=dot(d,d);
+      float share=dot(c-a,d)/max(dist,.0001);
+      share*=1.-smoothstep(.012,.039,dist);
+      return bayer(p)<share ? b : a;
+    }
+    float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
+    float depthAt(vec2 uv){
+      float z=texture2D(zMap,uv).r;
+      if(perspective)return clip.x*clip.y/(clip.y-z*(clip.y-clip.x));
+      return mix(clip.x,clip.y,z);
+    }
+    // Opposite samples cancel on a slope. A nearby wall blocks the hemisphere,
+    // while unrelated objects far ahead of the surface contribute no occlusion.
+    float cavity(vec2 off,float z,float r){
+      vec2 d=z-vec2(depthAt(tex+off),depthAt(tex-off));
+      vec2 slope=d/sqrt(d*d+r*r);
+      vec2 falloff=1.-smoothstep(vec2(.25),vec2(1.35),abs(d));
+      return max(0.,dot(slope,falloff)-.09);
+    }
+    vec3 glowAt(vec2 off){return texture2D(halo,tex+pixel*off).rgb;}
+    void main(){
+      vec4 source=texture2D(image,tex);
+      vec3 c=source.rgb;
+      float z=depthAt(tex);
+      float unit=perspective?scale/max(.035,z):scale;
+      vec2 p=gl_FragCoord.xy;
+      float noise=hash(p);
+      float glow=1.-source.a;
+      if(z<clip.y*.995){
+        float r=clamp(unit*.235,2.,11.);
+        vec2 span=pixel*r;
+        float stepZ=r/unit;
+        float occ=cavity(vec2(span.x,0.),z,stepZ)+cavity(vec2(0.,span.y),z,stepZ)
+          +cavity(span*.46,z,stepZ*.65)+cavity(span*vec2(-.46,.46),z,stepZ*.65);
+        c*=1.-vec3(.117,.105,.08)*min(occ,3.65)*(1.-glow);
+        if(ink){
+          vec4 nearZ=vec4(depthAt(tex+vec2(pixel.x,0.)),depthAt(tex-vec2(pixel.x,0.)),
+                      depthAt(tex+vec2(0.,pixel.y)),depthAt(tex-vec2(0.,pixel.y)));
+          vec4 d=(vec4(z)-nearZ)*min(1.,unit/26.);
+          float crease=smoothstep(.13,.53,max(max(d.x,d.y),max(d.z,d.w)));
+          float edge=smoothstep(.25,.7,-min(min(d.x,d.y),min(d.z,d.w)));
+          if(indexed){
+            float seam=smoothstep(.021,.105,-min(min(d.x,d.y),min(d.z,d.w)));
+            c*=1.-(.32*crease+.27*edge+.18*seam)*(1.-glow);
+          }else{
+            // Stronger key lines on overhangs and a one-pixel sunlit lip.
+            float lip=smoothstep(.21,.85,-d.z)*smoothstep(.05,.3,d.w+.12);
+            c*=1.-(.43*crease+.206*edge)*(1.-glow);
+            c+=vec3(.076,.061,.028)*lip*(1.-lamps);
+          }
+        }
+      }
+      if(lamps>.05||perspective){
+        vec3 light=glowAt(vec2(0.))*.25;
+        for(int i=0;i<8;i++){
+          float angle=float(i)*.785398;
+          vec2 dir=vec2(cos(angle),sin(angle));
+          light+=glowAt(dir*3.2)*.066+glowAt(dir*7.2)*.029;
+        }
+        c+=light*(indexed?.68:1.34);
+      }
+      float leaves=smoothstep(.02,.14,c.g-max(c.r,c.b)*.88);
+      c=pow(max(vec3(0.),c),vec3(.463));
+      c=c*vec3(1.023,1.,.985)+vec3(-.012,-.007,.006);
+      if(indexed){
+        c=retroColor(c,p);
+      }else if(ink){
+        float dither=mod(floor(p.x)+floor(p.y),2.)-.5;
+        c*=1.+(noise-.5)*(.018+.064*leaves);
+        vec3 tint=retroColor(c,p);
+        // Preserve finer gradients in the reduced park view.
+        c=mix(c,tint,.55);
+        c=floor(clamp(c,0.,1.)*27.+.5+dither*.34)/27.;
+      } else c+=(noise-.5)*.006;
+      gl_FragColor=vec4(c,1.);
+    }`,
+    depthTest: false,
+    depthWrite: false,
+  })
+  const quad = new T.Mesh(new T.PlaneGeometry(2, 2), material)
+  screen.add(quad)
+  return (scene, cam, scale, ink, firstPerson) => {
+    uniforms.indexed.value = firstPerson && ink
+    if (ink && !uniforms.swatches.value) {
+      const map = new T.Data3DTexture(colorCube(), 32, 32, 32)
+      map.minFilter = map.magFilter = T.NearestFilter
+      map.needsUpdate = true
+      uniforms.swatches.value = map
+    }
+    renderer.getDrawingBufferSize(size)
+    if (size.x !== target.width || size.y !== target.height) {
+      target.setSize(size.x, size.y)
+      glow.setSize(Math.max(1, Math.ceil(size.x / 3)), Math.max(1, Math.ceil(size.y / 3)))
+      delta.set(1 / size.x, 1 / size.y)
+    }
+    uniforms.clip.value.set(cam.near, cam.far)
+    uniforms.perspective.value = !!cam.isPerspectiveCamera
+    uniforms.ink.value = ink
+    uniforms.scale.value = cam.isPerspectiveCamera
+      ? size.y * cam.projectionMatrix.elements[5] * 0.5
+      : (scale * size.x) / renderer.domElement.clientWidth
+    renderer.setRenderTarget(target)
+    atmosphere.writeGlow.value = true
+    renderer.render(scene, cam)
+    atmosphere.writeGlow.value = false
+    if (uniforms.lamps.value > 0.05 || cam.isPerspectiveCamera) {
+      renderer.setRenderTarget(glow)
+      quad.material = prefilter
+      renderer.render(screen, camera)
+    }
+    renderer.setRenderTarget(null)
+    quad.material = material
+    renderer.render(screen, camera)
+  }
+}
