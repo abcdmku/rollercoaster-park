@@ -157,7 +157,7 @@ test('timber joints, railway chuffs, departure whistle and splashdown are distin
   water.advance('rail',0,2)
   water.advance('rail',0,2)
   assert.equal(water.events.filter(([id])=>id==='flume').length,1)
-  assert(water.c.fountain.level && !water.c.coaster.level)
+  assert(water.c.channel.level && !water.c.fountain.level && !water.c.coaster.level)
 })
 
 test('an off-camera train cannot trigger a false brake as the rider changes seats', () => {
@@ -189,6 +189,29 @@ test('tunes and rides stay audible from the park overview, not only at the gate'
     fresh.update(view, true, true)
     assert.equal(fresh.track, type, 'the ride in the middle of the view leads')
     assert(fresh.level >= 0.75)
-    assert(fresh.channels.motor.level > 0.12)
+    assert(fresh.channels[type === 'carousel' ? 'gears' : 'motor'].level > 0.12)
   }
+})
+
+test('gears, rotors, winches and pendulums can play together above the plaza fountain', () => {
+  const {view, mix, find} = setup()
+  view.walk = null
+  for (const type of ['wheel', 'swing', 'drop', 'ship']) {
+    const b = find(type)
+    b.running = true
+    b.elapsed = 0.1
+  }
+  mix.update(view, true, false)
+  for (const id of ['gears','rotor','winch','motor']) assert(mix.channels[id].level > 0, id)
+  assert(mix.channels.fountain.level < mix.channels.gears.level)
+})
+
+test('coaster brakes release once when the train starts', () => {
+  const { b, advance, events } = train()
+  b.running = false
+  advance('station', 0, 0)
+  b.running = true
+  advance('rail', 0, 2)
+  advance('rail', 0, 3)
+  assert.deepEqual(events.map(([id]) => id), ['release'])
 })

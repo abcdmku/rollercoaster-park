@@ -12,13 +12,13 @@ const clips = embedded
   : Object.fromEntries(
       Object.entries(files).map(([path, url]) => [path.split('/').pop().split('.')[0], url]),
     )
-const loops = ['birds', 'crowd', 'rain', ...mechanicalLoops]
+const loops = ['birds', 'crowd', 'rain', 'fountain', ...mechanicalLoops]
 const songs = musicChoices.slice(1).map(([id]) => id)
 const clip = (n) => Math.max(-1, Math.min(1, n))
 const storage = gameId + '-sound'
 const musicStorage = gameId + '-ride-music'
-// Lift ride machinery above the crowd and birdsong.
-const rideGain = 1.3
+const rideStorage = gameId + '-ride-effects'
+const rideGain = 1.78
 const musicGain = 1.7
 const cooldown = {
   riders: 3.25,
@@ -29,6 +29,7 @@ const cooldown = {
   brakes: 1.1,
   hiss: 0.8,
   creak: 1.2,
+  release: 0.55,
 }
 
 export function buildSound(type) {
@@ -46,13 +47,14 @@ export class ParkSound {
   constructor() {
     this.enabled = true
     this.musicEnabled = true
-    this.mix = new RideMix((...args) => this.play(...args))
+    this.rideVolume = 100
+    this.mix = new RideMix((id, gain, rate, pan, sweep) => this.play(id, gain, rate, pan, sweep, true))
     this.requested = new Set()
     this.buffers = {}
     this.beds = {}
     this.last = {}
     this.levels = {}
-    this.accents = new Set()
+    this.rideVoices = new Set()
     this.screams = 0
     this.duckUntil = -1
     this.lastMix = -1
@@ -63,6 +65,9 @@ export class ParkSound {
     try {
       this.enabled = readSetting(storage) !== 'off'
       this.musicEnabled = readSetting(musicStorage) !== 'off'
+      const volume = readSetting(rideStorage)
+      if (volume !== null && Number.isFinite(+volume))
+        this.rideVolume = Math.max(0, Math.min(150, +volume))
     } catch {}
     // Opening the system's output device can block the first pointer or key
     // event for hundreds of milliseconds. Prepare it behind the opening
@@ -111,6 +116,14 @@ export class ParkSound {
     } catch {}
     if (!this.musicEnabled && this.ctx) this.music('off', 0, 0)
   }
+  adjustRideVolume(step) {
+    this.rideVolume = Math.max(0, Math.min(150, this.rideVolume + step * 10))
+    if (this.rideBus)
+      this.rideBus.gain.setTargetAtTime((rideGain * this.rideVolume) / 100, this.now, 0.025)
+    try {
+      localStorage.setItem(rideStorage, String(this.rideVolume))
+    } catch {}
+  }
   get now() {
     return this.clock ?? this.ctx.currentTime
   }
@@ -136,23 +149,41 @@ export class ParkSound {
   async load(ctx, samples = this.decode(ctx)) {
     this.ctx = ctx
     const master = (this.master = ctx.createGain())
+    this.rideBus = ctx.createGain()
+    this.rideBus.gain.value = (rideGain * this.rideVolume) / 100
+    this.rideBus.connect(master)
     const limiter = ctx.createDynamicsCompressor()
     limiter.threshold.value = -10
     limiter.ratio.value = 6
     master.gain.value = this.enabled && (!document.hidden || this.clock !== null) ? 0.8 : 0
-    master.connect(limiter).connect(ctx.destination)
+    // The compressor can let short, simultaneous wheel impacts through.
+    // Leave ordinary levels linear and round off peaks below full scale.
+    const ceiling = ctx.createWaveShaper()
+    ceiling.curve = Float32Array.from({ length: 4097 }, (_, i) => {
+      const x = i / 2048 - 1
+      const excess = Math.abs(x) - 0.64
+      return excess <= 0 ? x : Math.sign(x) * (0.64 + 0.32 * Math.tanh(excess / 0.32))
+    })
+    master.connect(limiter).connect(ceiling).connect(ctx.destination)
     await Promise.all(
       samples.map(async (sample) => {
         const [id, buf] = await sample
         if (!buf) return
         this.buffers[id] = buf
         if (!loops.includes(id)) return
-        const voice = this.voice(buf, 0, 1, 0, true)
+        const voice = this.voice(
+          buf,
+          0,
+          1,
+          0,
+          true,
+          mechanicalLoops.includes(id) ? this.rideBus : master,
+        )
         this.beds[id] = voice
       }),
     )
   }
-  voice(buffer, level, rate, pan, loop = false) {
+  voice(buffer, level, rate, pan, loop = false, output = this.master) {
     const c = this.ctx
     const src = c.createBufferSource(),
       gain = c.createGain(),
@@ -162,7 +193,7 @@ export class ParkSound {
     src.playbackRate.value = rate
     gain.gain.value = level
     stereo.pan.value = clip(pan)
-    src.connect(gain).connect(stereo).connect(this.master)
+    src.connect(gain).connect(stereo).connect(output)
     src.start(this.now)
     return { src, gain: gain.gain, pan: stereo.pan }
   }
@@ -181,7 +212,7 @@ export class ParkSound {
     src.start(t)
     src.stop(t + decay)
   }
-  play(id, gain = 0.48, rate = 1, pan = 0, sweep = 0) {
+  play(id, gain = 0.48, rate = 1, pan = 0, sweep = 0, ride = false) {
     if (!this.ctx || !this.enabled) return
     const t = this.now
     const key = id === 'cheer' || id === 'plunge' ? 'riders' : id
@@ -203,10 +234,18 @@ export class ParkSound {
     if (id === 'turnstile') return this.tick(430, 0.102, 0.09, 'square')
     if (id === 'foot' || id === 'splash') this.tick(124 * rate, 0.109, 0.065)
     if (!this.buffers[id]) return
-    const voice = this.voice(this.buffers[id], gain, rate, pan - sweep)
+    const voice = this.voice(
+      this.buffers[id],
+      gain,
+      rate,
+      pan - sweep,
+      false,
+      ride ? this.rideBus : this.master,
+    )
+    if (!ride) return
+    this.rideVoices.add(voice)
+    voice.src.onended = () => this.rideVoices.delete(voice)
     if (!accent) return
-    this.accents.add(voice)
-    voice.src.onended = () => this.accents.delete(voice)
     // The group trails off into a single, very recognizable yell. Keep that
     // tail occasional and let shorter reactions give way to the wheel noise.
     if (id === 'plunge') {
@@ -272,19 +311,21 @@ export class ParkSound {
     this.bed('crowd', people * (riding ? 0.17 : ground ? 0.41 : 0.24) * outside * running)
     const mix = this.mix
     mix.update(view, running, this.musicEnabled)
-    if (!running && this.accents.size) {
-      for (const voice of this.accents) {
+    if (!running && this.rideVoices.size) {
+      for (const voice of this.rideVoices) {
         voice.gain.cancelScheduledValues(this.now)
         voice.gain.setTargetAtTime(0, this.now, 0.018)
         voice.src.stop(this.now + 0.1)
       }
-      this.accents.clear()
+      this.rideVoices.clear()
       this.duckUntil = -1
     }
-    const duck = this.now < this.duckUntil
+    const duck = this.rideVolume > 0 && this.now < this.duckUntil
+    const fountain = mix.channels.fountain
+    this.bed('fountain', fountain.level, fountain.pan, fountain.rate)
     for (const id of mechanicalLoops) {
       const channel = mix.channels[id]
-      this.bed(id, channel.level * rideGain * (duck ? 0.81 : 1), channel.pan, channel.rate)
+      this.bed(id, channel.level, channel.pan, channel.rate)
     }
     this.music(mix.track, mix.level * musicGain * (duck ? 0.56 : 1), mix.pan)
     if (walk && !riding && !view.approach) {

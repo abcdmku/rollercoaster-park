@@ -2094,7 +2094,8 @@ function render(refresh = false) {
         button('sound', 'Sound ' + (sound.enabled ? 'on' : 'off')),
         button('music', 'Ride music ' + (sound.musicEnabled ? 'on' : 'off')),
         button('home', 'Reset view'),
-      )
+      ) +
+      meter('rideVolume', 'Ride effects', sound.rideVolume + '%')
   } else if (panel === 'help') {
     title = 'Controls'
     html =
@@ -2614,6 +2615,10 @@ function act(command) {
   }
   if (a === 'music') {
     sound.toggleMusic()
+    return render()
+  }
+  if (a === 'rideVolume') {
+    sound.adjustRideVolume(+v)
     return render()
   }
   if (a === 'gates') {

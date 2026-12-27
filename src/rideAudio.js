@@ -15,7 +15,19 @@ export function rideMusic(b) {
   return b.music ?? (b.type === 'carousel' || b.type === 'ship' || b.type === 'tea' ? b.type : 'off')
 }
 
-export const mechanicalLoops = ['motor', 'fountain', 'coaster', 'chain', 'rush', 'timber', 'steam']
+export const mechanicalLoops = [
+  'motor',
+  'gears',
+  'rotor',
+  'winch',
+  'coaster',
+  'chain',
+  'rush',
+  'timber',
+  'steam',
+  'channel',
+]
+const layers = ['fountain', ...mechanicalLoops]
 const position = new Vector3()
 // Full volume close by, then an even fade. Squaring this made everything but
 // the nearest ride inaudible on ordinary speakers.
@@ -48,6 +60,7 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
   const departing = last.moving === false && moving
   const stopping = last.moving && !moving
   if (gain > 0.065) {
+    if (departing && family !== 'railway') play('release', gain * 0.68, last.held ? 1.15 : 0.92, pan)
     if (family === 'railway' && departing && !last.held) play('whistle', gain * 0.46, 1, pan)
     if (family !== 'flume' && (stopping || (moving && brake && last.moving && !last.brake))) {
       play('brakes', gain * 0.76, family === 'railway' ? 0.82 : 1, pan)
@@ -92,7 +105,7 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
   const wind = lift || brake ? 0 : clamp(fast * 0.76 - slope * 0.46)
   if (wind) emit('rush', gain * 0.63 * wind, pan, 0.7 + wind * 0.64)
   if (family === 'flume') {
-    emit('fountain', gain * (lift ? 0.16 : 0.58 + wind * 0.28), pan, 0.81 + wind * 0.48)
+    emit('channel', gain * (lift ? 0.16 : 0.58 + wind * 0.28), pan, 0.81 + wind * 0.48)
     return
   }
   const wheels = gain * (lift ? 0.22 : 0.33 + 0.41 * fast)
@@ -134,7 +147,7 @@ export class RideMix {
   constructor(play) {
     this.play = play
     this.history = new WeakMap()
-    this.channels = Object.fromEntries(mechanicalLoops.map((id) => [id, { level: 0, pan: 0, rate: 1 }]))
+    this.channels = Object.fromEntries(layers.map((id) => [id, { level: 0, pan: 0, rate: 1 }]))
     this.emit = (name, level, pan, rate = 1) => {
       const c = this.channels[name]
       if (level <= c.level) return
@@ -146,7 +159,7 @@ export class RideMix {
   }
 
   update(view, running, music) {
-    for (const id of mechanicalLoops) this.channels[id].level = 0
+    for (const id of layers) this.channels[id].level = 0
     this.track = 'off'
     this.level = 0
     this.tick++
@@ -175,7 +188,7 @@ export class RideMix {
       const gain = aboard ? 1 : distanceGain(d, near, range) * nearby
       const balance = aboard ? 0 : pan(b.x, b.z)
       if (fountain) {
-        this.emit('fountain', gain * 0.58, balance)
+        this.emit('fountain', gain * (ground ? 0.33 : 0.19), balance)
         continue
       }
       const track = music ? rideMusic(b) : 'off'

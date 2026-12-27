@@ -10,7 +10,9 @@ The starting park has seven operating rides. Select the red Firebolt track and c
 
 ## Sound and weather
 
-Click in the park or press a key to start audio. Open the red flag menu and click **Sound** to mute or restore it. The game remembers your choice. The 27 effects generated with Sound include birds, rain, ride machinery, crowds, building tools and footsteps. Interface clicks and alerts are synthesized in the browser.
+Click in the park or press a key to start audio. Open the red flag menu and click **Sound** to mute or restore it. The game remembers your choice. The 32 effects combine recordings generated with Sound and synthesized layers of wheel impacts, gears, motors and air. Interface clicks and alerts are synthesized in the browser.
+
+**Red flag → Ride effects** adjusts ride machinery, air rushes and rider reactions from 0% to 150%. The default is 100%. Your browser remembers the level independently of music, weather, fountains, construction and interface sounds.
 
 The carousel, Pirate Ship and Teacups each play their own original tune, also generated with Sound. Open any ride's **Operations** tab to choose a tune or turn it off. The nearest ride with music leads the mix, so tunes don't pile up. **Red flag → Ride music** mutes the tunes on your computer and leaves the ride effects on.
 
