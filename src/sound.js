@@ -185,16 +185,20 @@ export class ParkSound {
   }
   voice(buffer, level, rate, pan, loop = false, output = this.master) {
     const c = this.ctx
+    const start = this.now
     const src = c.createBufferSource(),
       gain = c.createGain(),
       stereo = c.createStereoPanner()
     src.buffer = buffer
     src.loop = loop
     src.playbackRate.value = rate
-    gain.gain.value = level
+    // A decoded sample can begin away from zero. Ease in one-shots so
+    // starting playback doesn't add an extra click to the recorded attack.
+    gain.gain.value = 0
+    if (level) gain.gain.setValueAtTime(0, start).linearRampToValueAtTime(level, start + 0.006)
     stereo.pan.value = clip(pan)
     src.connect(gain).connect(stereo).connect(output)
-    src.start(this.now)
+    src.start(start)
     return { src, gain: gain.gain, pan: stereo.pan }
   }
   // Short percussive interface sounds start immediately, even while the
@@ -206,7 +210,8 @@ export class ParkSound {
     src.type = type
     src.frequency.setValueAtTime(freq, t)
     src.frequency.exponentialRampToValueAtTime(freq * 0.65, t + decay)
-    env.gain.setValueAtTime(level, t)
+    env.gain.setValueAtTime(0, t)
+    env.gain.linearRampToValueAtTime(level, t + 0.004)
     env.gain.exponentialRampToValueAtTime(0.0001, t + decay)
     src.connect(env).connect(this.master)
     src.start(t)

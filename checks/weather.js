@@ -46,6 +46,34 @@ try {
   assert.ok(await page.locator('#name').evaluate((name) => name.scrollWidth <= name.clientWidth))
   await page.waitForFunction(() => audioCheck.decoded === 32)
   assert.equal(await page.evaluate(() => audioCheck.sources.length), 0, 'silent until first gesture')
+  if (url.startsWith('file:')) {
+    // Decode the bundled machinery at a fixed sample rate. The old clicks
+    // were short bursts of high-frequency noise, even well away from seams.
+    const effects = await page.evaluate(async () => {
+      const clips = JSON.parse(document.getElementById('park-audio').textContent)
+      const ctx = new OfflineAudioContext(1, 1, 48000)
+      const results = []
+      for (const id of ['motor', 'gears', 'winch', 'chain', 'coaster', 'flyby', 'creak', 'brakes', 'release']) {
+        const bytes = await (await fetch(clips[id])).arrayBuffer()
+        const x = (await ctx.decodeAudioData(bytes)).getChannelData(0)
+        let total = 0, burst = 0, peak = 0
+        for (let i = 1; i < x.length; i++) {
+          total += x[i] ** 2
+          burst += (x[i] - x[i - 1]) ** 2
+          if (i % 96 === 0) {
+            peak = Math.max(peak, burst / 96)
+            burst = 0
+          }
+        }
+        results.push({ id, peak, mean: total / x.length, seam: Math.abs(x[0] - x.at(-1)) })
+      }
+      return results
+    })
+    for (const { id, peak, mean, seam } of effects) {
+      assert(peak < mean, id + ' has a sharp 2 ms transient')
+      assert(seam < 0.03, id + ' has an abrupt boundary')
+    }
+  }
   await page.keyboard.press('Control+s')
   await page.waitForFunction(() => audioCheck.sources.filter((s) => s.loop && s.buffer.duration < 30).length === 14)
   const playing = (seconds) => page.waitForFunction((seconds) =>
