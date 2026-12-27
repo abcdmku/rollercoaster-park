@@ -1,5 +1,6 @@
 import { pier, valley, junction } from './scenarios.js'
 import { gameName } from './identity.js'
+import { stationHeight } from './blocks.js'
 import {
   boardingTrain,
   compileOperations,
@@ -704,13 +705,49 @@ export function pay(s, n, category) {
   if (n < 0) s.expenses -= n
   s.today += n
 }
+
+// Live receipts belong to the current session, never a saved park or an undo snapshot.
+const displays = new WeakMap()
+export function watchCash(s, display) {
+  displays.set(s, display)
+}
+export function showCash(s, site, amount, kind, index = 0) {
+  if (!amount || s.mode === 'free' || !displays.has(s)) return
+  const stop = site.stops?.[index - 1] || site
+  const station = site.blueprint || site.type === 'rocket' || site.type === 'junior'
+  const [x, z] = (station && stop.ports?.in) || [stop.x, stop.z]
+  const surface = height(s, Math.round(x), Math.round(z))
+  const level = site.blueprint
+    ? site.blueprint.base + stationHeight(site, stop === site ? 0 : index)
+    : (site.base ?? surface)
+  displays.get(s)({
+    x,
+    z,
+    level,
+    surface,
+    kind,
+    amount,
+    id: site.id || 0,
+    track: !!(site.blueprint || site.pieces),
+  })
+}
 export function notice(s, message) {
   s.log.unshift({ when: dateOf(s).label, message })
   s.log.length = Math.min(40, s.log.length)
 }
 export const wages = (s) => s.people.reduce((a, p) => a + (p.job ? jobs[p.job][1] : 0), 0)
-export const upkeep = (s) =>
-  s.objects.reduce((a, b) => a + (goods[b.type].time && b.open ? Math.ceil(b.spent * 0.013) : 0), 0)
+export const monthlyUpkeep = (b) => Math.ceil(b.spent * 0.013)
+export function upkeep(s, show = false) {
+  let total = 0
+  for (const b of s.objects) {
+    if (!goods[b.type].time || !b.open) continue
+    const cost = monthlyUpkeep(b)
+    total += cost
+    // Keep fractional dollars here. The park rounds the combined daily bill once.
+    if (show) showCash(s, b, -cost / 30, 'upkeep')
+  }
+  return total
+}
 export const visitors = (s, b) => patrons(s).filter((p) => p.target === b.id && p.wait > 0).length
 export function admit(s, p, b, g) {
   const charge = priceFor(b, p)
@@ -723,7 +760,7 @@ export function admit(s, p, b, g) {
     return false
   }
   if (p.voucher === b.id) {
-    if (s.campaign?.end === p.campaignEnd) s.campaign.redeemed++
+    if (s.campaign && s.campaign.end === p.campaignEnd) s.campaign.redeemed++
     p.voucher = 0
   }
   p.served = true
@@ -736,6 +773,7 @@ export function admit(s, p, b, g) {
   b.income += charge
   pay(s, charge, g.thrill ? 'rides' : 'shops')
   if (g.thrill) {
+    showCash(s, b, charge, 'ticket', p.board)
     const { intensity, nausea } = ratings(b, g)
     p.nausea = clamp((p.nausea || 0) + nausea * 1.8, 0, 100)
     p.thought = intensity > p.thrill + 3 ? 'That was too intense!' : 'I enjoyed ' + b.name + '!'
@@ -744,6 +782,7 @@ export function admit(s, p, b, g) {
     const supply = Math.max(0, stockCost(b) - Number(benefit(s, 'kitchen')))
     b.supplies = (b.supplies || 0) + supply
     pay(s, -supply)
+    showCash(s, b, charge - supply, 'sale')
   }
   p.happy = clamp(p.happy + 6 - Math.max(0, charge - g.price), 0, 100)
   if (b.type === 'burger' || b.type === 'ice') p.hunger = 0
@@ -937,7 +976,7 @@ export function step(s, net, dt) {
         notice(s, b.name + ' needs a mechanic.')
       }
     }
-    let bill = Math.ceil((upkeep(s) + wages(s) + s.debt * 0.015) / 30)
+    let bill = Math.ceil((upkeep(s, true) + wages(s) + s.debt * 0.015) / 30)
     pay(s, -bill)
     s.yesterday = s.today
     s.today = 0
@@ -1029,5 +1068,7 @@ export function build(s, net, type, x, z, rot = 0, options = {}) {
     } else building(s, type, x, z, rot, options)
   }
   pay(s, -cost)
+  if (g?.time) showCash(s, s.objects.at(-1), -cost, 'build')
+  else if (old && goods[old.type].time && !s.objects.includes(old)) showCash(s, old, -cost, 'refund')
   return cost
 }

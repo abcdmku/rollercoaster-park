@@ -34,6 +34,31 @@ body {
 #park:active {
   cursor: grabbing;
 }
+.cash-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+.cash-labels span {
+  position: absolute;
+  top: 0;
+  left: -64px;
+  width: 128px;
+  text-align: center;
+  white-space: nowrap;
+  font: 24px/22px 'Jersey 10', monospace;
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px #11211a;
+  text-shadow: 0 2px #101716;
+  color: #9dff63;
+}
+.cash-labels .expense {
+  color: #ff9173;
+  -webkit-text-stroke-color: #3e121d;
+}
 [hidden] {
   display: none !important;
 }

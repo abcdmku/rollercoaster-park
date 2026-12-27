@@ -55,6 +55,7 @@ import { createScenario } from './scenarios.js'
 import { decodePark } from './save.js'
 import { icon } from './icons.js'
 import { View } from './view.js'
+import { CashLabels } from './cashLabels.js'
 
 import { Kit, V, T } from './kit.js'
 import { thumbnail } from './thumbnails.js'
@@ -106,7 +107,10 @@ import {
   connect,
   step,
   pay,
+  showCash,
+  watchCash,
   wages,
+  monthlyUpkeep,
   upkeep,
   person,
   notice,
@@ -245,6 +249,7 @@ let hover = null,
 let activePosition = null,
   positionPanel = null
 root.innerHTML = `
+<div class="cash-labels" aria-hidden="true"></div>
 <button data-act="coop" class="room-status" hidden></button>
 <div class="hud top">
   <div class="bank system">
@@ -286,6 +291,8 @@ root.innerHTML = `
 <div class="pov" hidden><strong class="onboard" hidden></strong><button class="key good" data-act="glance" hidden></button><button class="key" data-act="nexttrain" hidden></button>${button('exit', 'Exit ride (Esc)', 'good') + button('speed:0', icon('pause', 20), '', 'Pause') + button('speed:1', icon('play', 20), '', 'Play')}</div>
 <input type="file" accept=".json" id="import" hidden>`
 const walkHUD = new WalkHUD(root, { button, esc, canvas })
+const cashKey = gameId + '-cash-labels'
+const cashLabels = new CashLabels($('.cash-labels'), readSetting(cashKey) !== 'off')
 const popup = $('.panel'),
   content = $('.content'),
   tip = $('.tip'),
@@ -319,7 +326,17 @@ const coop = new Coop({
     }
   },
   replace: receivePark,
+  receipt: (event) => cashLabels.add(event),
 })
+function displayCash(event) {
+  // Only the host's simulation confirms sales and bills in a shared park.
+  if (['ticket', 'sale', 'upkeep'].includes(event.kind)) {
+    if (coop.guest) return
+    if (coop.host && coop.members.length > 1) coop.receipts.push(event)
+  }
+  cashLabels.add(event)
+}
+watchCash(s, displayCash)
 function receivePark(saved, clock, { first, correction, own, remap }) {
   let target = selected?.id
   if (remap) target = new Map(remap).get(target) || target
@@ -343,7 +360,9 @@ function receivePark(saved, clock, { first, correction, own, remap }) {
     }
     s = saved.s
     net = saved.net
+    watchCash(s, displayCash)
     if (first) {
+      cashLabels.clear()
       const onFoot = !!view.walk
       view.home()
       if (onFoot) {
@@ -708,9 +727,14 @@ function undo() {
     }
   }
   let current = new Map(s.objects.map((b) => [b.id, b]))
+  let restoredRide
   s.objects = state.objects.map((old) => {
     let now = current.get(old.id)
-    if (!now) return old
+    if (!now) {
+      if (goods[old.type].time) restoredRide = old
+      return old
+    }
+    current.delete(old.id)
     if (
       JSON.stringify(stations(now).map((st) => st.ports)) !==
       JSON.stringify(stations(old).map((st) => st.ports))
@@ -725,6 +749,8 @@ function undo() {
   s.cash += state.change
   s.today += state.change
   s.expenses -= state.billed
+  const site = restoredRide || [...current.values()].find((b) => goods[b.type].time)
+  if (site) showCash(s, site, state.change, 'undo')
   updateWorld()
   if (panel === 'building' || panel === 'guest' || gateMode) close()
   if (panel) render()
@@ -1692,7 +1718,7 @@ function newRideControls(b) {
         ? row('Stock costs', money(b.supplies || 0)) +
           row('Gross profit', money(b.income - (b.supplies || 0)))
         : '') +
-      row('Monthly upkeep', money(Math.ceil(b.spent * 0.013)))
+      row('Monthly upkeep', money(monthlyUpkeep(b)))
   } else {
     html += rename(b.name)
     if (g.thrill)
@@ -1820,6 +1846,7 @@ function render(refresh = false) {
       ) +
       bar(button('walk', 'Walk as a guest (X)', 'good')) +
       bar(toggle('reflections', 'Water reflections', view.reflections)) +
+      bar(toggle('cashlabels', 'Show ride income and costs', cashLabels.enabled)) +
       bar(toggle('cut', 'Underground cutaway (U)', view.cut)) +
       bar(toggle('grid', 'Show grid', gridLock), toggle('ink', 'Pixel shading', !view.noInk)) +
       bar(button('home', 'Reset view'), button('map', 'Park map')) +
@@ -2153,6 +2180,8 @@ function loadState(data) {
   view.cut = false
   let saved = decodePark(data)
   s = saved.s
+  cashLabels.clear()
+  watchCash(s, displayCash)
   net = saved.net
   lastAuto = s.time
   ad.target = 0
@@ -2166,9 +2195,10 @@ function loadState(data) {
   setSpeed(1)
   message('Welcome to ' + s.name)
 }
-function transact(n) {
+function transact(n, site, kind) {
   if (s.mode !== 'free' && s.cash + n < 0 && n < 0) throw Error('Not enough cash')
   pay(s, n)
+  showCash(s, site, n, kind)
 }
 function act(command) {
   tooltip()
@@ -2357,6 +2387,15 @@ function act(command) {
     drawGrid(view, gridLock)
   }
   if (a === 'ink') view.noInk = !view.noInk
+  if (a === 'cashlabels') {
+    cashLabels.enabled = !cashLabels.enabled
+    cashLabels.clear()
+    try {
+      localStorage.setItem(cashKey, cashLabels.enabled ? 'on' : 'off')
+    } catch {
+      // The view preference still works in a storage-restricted browser.
+    }
+  }
   if (a === 'home') {
     view.cut = false
     view.home()
@@ -2377,7 +2416,7 @@ function act(command) {
     net = connect(s)
   }
   if (a === 'repair') {
-    transact(-75)
+    transact(-75, b, 'service')
     b.broken = false
     b.lastInspection = s.time
     b.condition = 100
@@ -3098,6 +3137,7 @@ function frame(now) {
     render(true)
   }
   view.frame(elapsed, now, walkHUD.reduced)
+  cashLabels.draw(view, now, walkHUD.reduced)
   sound.update(view, speed)
   requestAnimationFrame(frame)
 }

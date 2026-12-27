@@ -1,6 +1,6 @@
 {
   "name": "rollercoaster-park",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Rollercoaster Park is a retro 3D theme park simulator with offline play and multiplayer.",
   "scripts": {
     "test": "node --test",
@@ -8,7 +8,7 @@
     "demo": "node scripts/record.mjs",
     "build": "vite build",
     "preview": "vite preview",
-    "playtest": "npm run build && node checks/play.js && node checks/riders.js && node checks/light.js && node checks/walk.js && node checks/weather.js && node checks/follow.js && node checks/visit.js && node checks/expansion.js && node checks/transit.js && node checks/signals.js && node checks/coop.js && node checks/friends.js",
+    "playtest": "npm run build && node checks/play.js && node checks/riders.js && node checks/light.js && node checks/cash.js && node checks/walk.js && node checks/weather.js && node checks/follow.js && node checks/visit.js && node checks/expansion.js && node checks/transit.js && node checks/signals.js && node checks/coop.js && node checks/friends.js",
     "multiplayer": "npm run build && node server.js"
   },
   "type": "module",

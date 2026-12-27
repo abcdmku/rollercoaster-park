@@ -52,7 +52,9 @@ The camera and sun/moon buttons sit beside the calendar on wider screens. **Red 
 
 For a night tour, try **Signal Bay**. Watch the lighthouse beam cross the water, follow the steam trains or board the Sky Wheel. Pause to compare the same view under all three skies.
 
-**Performance.** Turn off **Water reflections** in View options to skip the extra render pass. Water still ripples. The most common water elevation reflects the park and other levels use sky colours. The renderer refreshes moving shadows when the frame rate allows it and otherwise keeps the shadows calculated when the park or lighting changes.
+**Ride income and costs.** Green numbers rise over a ride when guests pay to board. Guests boarding together share a total. Shop numbers show the sale after stock costs. Red numbers show costs, including construction, servicing and each open attraction's daily share of monthly upkeep. The park rounds the combined daily bill once. These amounts stay hidden in first person, on rides and in unlimited-funds parks. Toggle **Show ride income and costs** in **View options** to hide them on the map too.
+
+**Performance.** Turn off **Water reflections** in View options to skip the extra render pass. Water still ripples. The most common water elevation reflects the park and other levels use sky colours. Shadows move in sync with rides and can reuse the last frame while the park is paused.
 
 ## Run the railway at Signal Bay
 

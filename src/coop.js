@@ -17,6 +17,7 @@ export class Coop {
     this.id = ''
     this.members = []
     this.history = []
+    this.receipts = []
     window.addEventListener('pagehide', () => this.leave())
   }
   get guest() {
@@ -85,6 +86,7 @@ export class Coop {
     this.ws?.close()
     this.ws = this.bc = null
     this.code = ''
+    this.receipts.length = 0
     this.outing.reset()
     this.ready = this.host = this.pending = false
     this.members = []
@@ -122,6 +124,7 @@ export class Coop {
         revision: this.revision,
         speed: this.h.speed(),
         park: JSON.stringify(this.h.park()),
+        receipts: extra.to ? [] : this.receipts.splice(0),
         ...extra,
       })
   }
@@ -245,6 +248,8 @@ export class Coop {
         const saved = decodePark(m.park)
         if (m.visitor === this.id) this.visitPending = false
         this.h.replace(saved, m.speed, { first, correction, own, remap: own ? m.remap : null })
+        if (!first && Array.isArray(m.receipts))
+          for (const receipt of m.receipts) this.h.receipt?.(receipt)
         this.ready = true
         this.pending = false
         this.revision = m.revision

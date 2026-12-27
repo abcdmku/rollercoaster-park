@@ -12,6 +12,7 @@ import {
   near,
   building,
   pay,
+  showCash,
   goods,
   inPark,
   notice,
@@ -19,18 +20,25 @@ import {
 
 export function changeDraft(s, net, next) {
   const current = s.draft ? design(s.draft).cost : 0
+  const draft = next || s.draft
+  let end
   let cost = 0
   if (next) {
     let plan = design(next),
       err = validateDesign(s, net, next, plan)
     if (err) throw Error(err)
     cost = plan.cost
+    end = plan.end
     next.reserved = plan.clearance
   }
   if (cost > current && s.mode !== 'free' && cost - current > s.cash) throw Error('Not enough cash')
   let delta = current - cost
   pay(s, delta)
   if (delta > 0) s.expenses -= delta
+  if (delta && draft) {
+    const site = end && s.draft ? end : { x: draft.x, z: draft.z, h: -(draft.depth || 0) }
+    showCash(s, { ...site, base: draft.base + site.h, pieces: draft.pieces }, delta, 'track')
+  }
   s.draft = next
   return delta
 }
