@@ -1878,7 +1878,7 @@ function render(refresh = false) {
         'Art style',
         buttons(
           [
-            ['classic', 'Classic', 'Fine pixel texture and inked edges at display resolution'],
+            ['classic', 'Classic', 'Crisp outlines and rich colour at display resolution'],
             ['smooth', 'Smooth', 'Continuous shades and soft edges'],
             ['pixel', 'Pixels', 'Large pixels and 256 colours in first person'],
           ],

@@ -27,12 +27,12 @@ export class FrameBudget {
   }
   reset() {
     this.last = null
-    this.slow = this.fast = this.total = this.stalled = 0
+    this.slow = this.fast = this.total = this.stalled = this.dragging = 0
     this.warmup = 4
   }
   // Count misses over a window. A single new shader, park edit or tab switch
   // should never drop the detail level. Restore quality much more cautiously.
-  observe(now, active) {
+  observe(now, active, moving = false) {
     if (this.mode !== 'auto' || this.software) return
     if (!active) {
       this.reset()
@@ -48,14 +48,17 @@ export class FrameBudget {
     this.total++
     if (elapsed > 25) this.slow++
     this.stalled = elapsed > 80 ? this.stalled + 1 : 0
+    // A short drag can finish before the usual 30-frame sample window.
+    // Respond sooner to consecutive missed frames while steering the camera.
+    this.dragging = moving && elapsed > 30 ? this.dragging + 1 : 0
     this.fast = elapsed < 18.5 ? this.fast + elapsed : 0
     const struggling = this.stalled >= 6
     if (this.fast >= this.recovery && this.tier > 0) {
       this.tier--
       this.restoredAt = now
       this.reset()
-    } else if (this.total >= 30 || struggling) {
-      if ((this.slow >= 20 || struggling) && this.tier < budgets.length - 1) {
+    } else if (this.total >= 30 || struggling || this.dragging >= 8) {
+      if ((this.slow >= 20 || struggling || this.dragging >= 8) && this.tier < budgets.length - 1) {
         // Avoid repeated quality jumps if the higher detail level still
         // overruns the frame budget immediately after restoring it.
         this.recovery = now - this.restoredAt < 4000 ? Math.min(90000, this.recovery * 3) : 9000

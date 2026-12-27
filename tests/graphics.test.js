@@ -161,21 +161,77 @@ test('paving is repeatable and every tile samples just its own material', () => 
   assert.equal(data.length, 256 * 256 * 4)
   assert.deepEqual(pavingPixels(), data)
   assert.ok(data.every((v, i) => i % 4 !== 3 || v === 255))
-  for (const [index, type] of ['grass', 'path', 'queue', 'sand'].entries()) {
-    for (let x = -2; x <= 1; x++)
-      for (let z = -2; z <= 1; z++) {
+  const groups = {
+    grass: [0, 1, 4, 5],
+    path: [2, 3, 6, 7],
+    queue: [8],
+    brick: [9],
+    sand: [10, 11, 14],
+    plank: [12, 13],
+  }
+  for (const [type, ids] of Object.entries(groups)) {
+    const sampled = new Set()
+    for (let x = -4; x <= 3; x++)
+      for (let z = -4; z <= 3; z++) {
         const uv = []
         tileUV({ p: [x - 0.5, 0, z - 0.5, x + 0.5, 0, z + 0.5] }, uv, 0, x, z, type)
         const [u0, v0, u1, v1] = uv
-        assert.ok(u1 > u0 && v1 > v0)
-        for (const [u, v] of [
-          [u0, v0],
-          [u1, v1],
-        ]) {
-          assert.equal(Math.floor(u * 4), (index % 2) * 2 + (x & 1))
-          assert.equal(Math.floor(v * 4), (index >> 1) * 2 + (z & 1))
-        }
+        assert.equal((u1 - u0) * 256, 56)
+        assert.equal((v1 - v0) * 256, 56)
+        assert.equal((u0 * 256) % 64, 4)
+        assert.equal((v0 * 256) % 64, 4)
+        sampled.add(Math.floor(v0 * 4) * 4 + Math.floor(u0 * 4))
+        // Only path materials sit in the rain shader's two wet quadrants.
+        assert.equal(u0 < 0.5 !== v0 < 0.5, type !== 'grass' && type !== 'sand')
       }
+    assert.deepEqual(sampled, new Set(ids))
+  }
+})
+
+test('terrace sides have a vertical texture coordinate on both axes', () => {
+  const land = new Kit().box(0xa07142, 2, 0.1, -4, 1, 0.38, 1)
+  const uv = []
+  tileUV(land, uv, 0, 2, -4, 'grass')
+  for (const axis of [0, 2]) {
+    const us = new Set(),
+      vs = new Set()
+    for (let i = 0; i < land.vertices; i++) {
+      if (!land.n[i * 3 + axis]) continue
+      const u = uv[2 * i],
+        v = uv[2 * i + 1]
+      assert.ok(u > 0.75 && v > 0.75)
+      us.add(u)
+      vs.add(v)
+    }
+    assert.equal(us.size, 2)
+    assert.equal(vs.size, 2)
+  }
+  const bank = new Kit()
+  bank.face(0x81847a, V(-0.5, 0, 0), V(-0.5, 0.1, 0), V(0.5, 0.1, 0), V(0.5, 0, 0))
+  const bankUV = []
+  tileUV(bank, bankUV, 0, 0, 0, 'water')
+  assert.ok(bankUV[1] > bankUV[3])
+})
+
+test('exposed path and bridge sides keep the top material with two independent texture axes', () => {
+  for (const type of ['plank', 'path', 'brick', 'queue']) {
+    const deck = new Kit()
+    deck.face(0xffffff, V(-0.5, 0, -0.5), V(-0.5, 0, 0.5), V(0.5, 0, 0.5), V(0.5, 0, -0.5))
+    for (const [dx, dz] of [
+      [1, 0],
+      [0, 1],
+    ]) {
+      const at = (y, t) => V((dx + dz * t) / 2, y, (dz + dx * t) / 2)
+      deck.face(0xffffff, at(-0.26, -1), at(0, -1), at(0, 1), at(-0.26, 1))
+    }
+    const uv = []
+    tileUV(deck, uv, 0, 0, 0, type)
+    const swatch = (i) => Math.floor(uv[i] * 4) + 4 * Math.floor(uv[i + 1] * 4)
+    for (const edge of [8, 16]) {
+      for (let i = edge; i < edge + 8; i += 2) assert.equal(swatch(i), swatch(0))
+      assert.ok(uv[edge + 1] > uv[edge + 3], type + ' vertical')
+      assert.ok(uv[edge + 2] < uv[edge + 4], type + ' horizontal')
+    }
   }
 })
 

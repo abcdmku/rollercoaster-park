@@ -301,7 +301,10 @@ export class View {
     // The camera runs on real time, even while the park is paused.
     if (this.approach || this.boardedAt !== undefined) this.cameraChanged = true
     if (boarding === 1) this.boardedAt = undefined
-    if (!dt && !this.dirty && !this.cameraChanged && this.prevRide === this.riding) return
+    if (!dt && !this.dirty && !this.cameraChanged && this.prevRide === this.riding) {
+      if (this.budget.last != null) this.budget.reset()
+      return
+    }
     this.dirty = false
     let s = this.s
     const ride =
@@ -317,7 +320,15 @@ export class View {
     const walker = !seat && this.walk
     const firstPerson = !!(walker || seat)
     const tier = this.budget.tier
-    if (!this.supersample) this.budget.observe(now, dt > 0 && !globalThis.document?.hidden)
+    const moving = !!(this.cameraChanged || seat || this.prevRide !== this.riding)
+    // A paused follow can redraw the exact same pose. Keep its shading stable
+    // when the camera lands, while still adapting to manual pans and zooms.
+    if (!this.supersample)
+      this.budget.observe(
+        now,
+        (dt > 0 || (moving && !following)) && !globalThis.document?.hidden,
+        moving,
+      )
     if (this.budget.tier !== tier) this.cameraChanged = true
     this.setPixelSize(firstPerson)
     if (walker) walker.floor = walkHeight(s, walker)
@@ -414,8 +425,12 @@ export class View {
     this.sceneryShadows?.update(this, cut)
     updateAttractionDetail(this)
     atmosphere.roofs.value = this.rain.update(this, shower, reduced)
-    this.water.update(this, moved || this.renderer.shadowMap.needsUpdate)
-    optimizeTrees(this)
+    this.water.update(this, this.renderer.shadowMap.needsUpdate)
+    const cached = this.cache.use(this, cut, now)
+    // A paused park still needs the final sharp frame after a wheel gesture.
+    if (cached && this.cache.ratio.value !== 1) this.dirty = true
+    // The expanded map cache needs the trees just outside the view too.
+    if (!cached || !this.cache.pan) optimizeTrees(this)
     if (dt && !cut && !this.lowPower) this.renderer.shadowMap.needsUpdate = true
     this.prevRide = this.riding
     this.palette(this.scene, this.camera, {
@@ -423,7 +438,7 @@ export class View {
       firstPerson,
       lowPower: this.lowPower,
       multisample: this.budget.tier === 0,
-      cache: this.cache.use(this, cut) ? this.cache : null,
+      cache: cached ? this.cache : null,
       boarding,
     })
   }

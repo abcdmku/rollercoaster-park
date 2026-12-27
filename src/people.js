@@ -5,20 +5,23 @@ import { surface } from './lighting.js'
 import { compactGuests } from './compactGuests.js'
 import { guestPosition, walkHeightAt } from './walk.js'
 
-// Little turned shapes with a flat face towards the camera. Each ring is
-// [height, half-width, half-depth, forward offset] in the character's frame.
+// Each ring is [height, half width, half depth, z, band colour, x offset].
+// A zero-width end is a single tip. Bands share a profile so hems, collars
+// and the stripes on a sock meet without overlapping the cloth underneath.
 function shape(k, c, rings, n = 8, x = 0) {
   let last
-  for (const [y, w, d, z = 0] of rings) {
+  for (const [y, w, d, z = 0, dye = c, dx = 0] of rings) {
     const row = []
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < (w ? n : 1); i++) {
       const a = (TAU * (i - 0.5)) / n
-      row.push(V(x + w * Math.sin(a), y, z + d * Math.cos(a)))
+      row.push(V(x + dx + w * Math.sin(a), y, z + d * Math.cos(a)))
     }
     if (last)
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n
-        k.face(c, last[i], last[j], row[j], row[i])
+        if (last.length === 1) k.face(dye, last[0], row[j], row[i])
+        else if (row.length === 1) k.face(dye, last[i], last[j], row[0])
+        else k.face(dye, last[i], last[j], row[j], row[i])
       }
     last = row
   }
@@ -45,168 +48,352 @@ const shirts = [
   0xdf245e,
 ]
 
+// Sewn crown, contrasting underbill and a continuous curved front edge.
+function baseballCap(k, c) {
+  const trim = shade(c, 0.52)
+  shape(
+    k,
+    c,
+    [
+      [0.597, 0.114, 0.119],
+      [0.609, 0.143, 0.144, 0, trim],
+      [0.628, 0.142, 0.145, 0, shade(c, 0.8)],
+      [0.681, 0.131, 0.136],
+      [0.714, 0.091, 0.094],
+      [0.733, 0, 0],
+    ],
+    10,
+  )
+  const seam = shade(c, 1.28)
+  for (const side of [-1, 1]) {
+    k.face(
+      seam,
+      V(0.044 * side, 0.63, 0.138),
+      V(0.051 * side, 0.63, 0.134),
+      V(0.039 * side, 0.682, 0.13),
+      V(0.033 * side, 0.682, 0.13),
+    )
+    k.face(
+      seam,
+      V(0.039 * side, 0.682, 0.13),
+      V(0.025 * side, 0.715, 0.09),
+      V(0.019 * side, 0.715, 0.09),
+      V(0.033 * side, 0.682, 0.13),
+    )
+  }
+  let last
+  for (const u of [-1, -0.83, -0.43, 0, 0.43, 0.83, 1]) {
+    const x = 0.119 * u,
+      y = 0.628 - u * u * 0.016
+    const z = 0.221 - 0.051 * u * u - (Math.abs(u) === 1 ? 0.023 : 0)
+    const row = [V(x, y, 0.061), V(x, y - 0.008, z), V(x, y - 0.019, z), V(x, y - 0.011, 0.061)]
+    if (last) {
+      for (let i = 0; i < 3; i++) {
+        k.face([c, seam, trim][i], last[i], last[i + 1], row[i + 1], row[i])
+      }
+    }
+    if (Math.abs(u) === 1) k.face(trim, ...row)
+    last = row
+  }
+  k.cyl(gold, 0, 0.731, 0, 0.02, 0.013, 0.014, 6)
+  // Two diamond patches tilt with the front panel.
+  for (const [radius, z, dye] of [
+    [0.032, 0.134, white],
+    [0.015, 0.137, trim],
+  ]) {
+    k.face(
+      dye,
+      V(-radius, 0.662, z),
+      V(0, 0.662 - radius, z + radius * 0.17),
+      V(radius, 0.662, z),
+      V(0, 0.662 + radius, z - radius * 0.17),
+    )
+  }
+}
+
+function hairdo(k, hair, c, cap, style) {
+  const dark = shade(hair, 0.58),
+    shine = shade(hair, 1.48)
+  const bob = style === 2 && !cap
+  // The lower hairline wraps around the neck. Close off the scalp only
+  // where it is exposed. The crown of a hat already covers it.
+  const crown = [
+    [bob ? 0.423 : 0.468, 0, 0, -0.049],
+    [bob ? 0.434 : 0.495, bob ? 0.148 : 0.103, 0.079, -0.062, dark],
+    [0.55, bob ? 0.155 : 0.13, 0.094, -0.05],
+    [0.613, 0.136, 0.115, -0.026],
+  ]
+  if (!cap) crown.push([0.651, 0.139, 0.134], [0.693, 0.11, 0.109], [0.714, 0, 0, -0.012])
+  shape(k, hair, crown)
+  for (const side of [-1, 1]) {
+    shape(
+      k,
+      hair,
+      [
+        [bob ? 0.446 : 0.548, 0, 0, 0.049],
+        [0.575, bob ? 0.036 : 0.021, 0.053, 0.022],
+        [0.618, cap ? 0.013 : 0.032, cap ? 0.055 : 0.083, 0.012],
+      ],
+      5,
+      side * 0.106,
+    )
+  }
+  if (cap) return baseballCap(k, c)
+  if (style === 3) {
+    // A rounded crown of curls with a lower fringe at the temples.
+    for (let i = -2; i <= 2; i++) {
+      const y = 0.668 - 0.011 * i * i
+      shape(
+        k,
+        i % 2 ? hair : shine,
+        [
+          [y - 0.069, 0, 0, 0.098],
+          [y - 0.039, 0.051, 0.069, 0.055],
+          [y + 0.023, 0.057, 0.088, 0.041],
+          [y + 0.061, 0, 0, 0.021],
+        ],
+        6,
+        0.052 * i,
+      )
+    }
+    return
+  }
+
+  // Taper the fringe into an off-centre part. The offset moves toward the
+  // part at the roots and in the opposite direction at the tips.
+  const side = style % 2 ? 1 : -1
+  for (let i = -1; i <= 1; i++) {
+    shape(
+      k,
+      i === 0 ? shine : hair,
+      [
+        [0.599 - 0.012 * i, 0, 0, 0.102 - 0.034 * i * i, hair, side * 0.022],
+        [0.63, 0.048, 0.052, 0.105 - 0.036 * i * i],
+        [0.672, 0.055, 0.061, 0.082 - 0.028 * i * i, hair, -0.029 * side],
+        [0.708 - 0.009 * i * i, 0, 0, 0.031, hair, -0.048 * side],
+      ],
+      6,
+      (0.021 + i * 0.062) * side,
+    )
+  }
+  if (style === 1) {
+    shape(
+      k,
+      hair,
+      [
+        [0.387, 0, 0, -0.224],
+        [0.434, 0.043, 0.044, -0.191],
+        [0.521, 0.058, 0.047, -0.181, shine],
+        [0.574, 0.037, 0.048, -0.167],
+        [0.6, 0.062, 0.066, -0.157, c],
+        [0.642, 0.073, 0.063, -0.151],
+        [0.695, 0, 0, -0.121],
+      ],
+      7,
+    )
+  } else if (bob) {
+    for (const sign of [-1, 1])
+      k.box(c, sign * 0.109, 0.612, 0.081, 0.054, 0.023, 0.022, 0.76 * sign, 0, 0.24 * sign)
+  } else if (style === 4) {
+    for (const sign of [-1, 1]) {
+      shape(
+        k,
+        hair,
+        [
+          [0.451, 0, 0, -0.11, hair, 0.061 * sign],
+          [0.505, 0.048, 0.045, -0.104, hair, 0.047 * sign],
+          [0.552, 0.039, 0.039, -0.09, shine, 0.023 * sign],
+          [0.578, 0.048, 0.044, -0.082, c, 0.012 * sign],
+          [0.634, 0, 0, -0.063],
+        ],
+        6,
+        sign * 0.116,
+      )
+    }
+  }
+}
+
 // All guests share these proportions so accessories, the first-person eye
 // point and the seated head pivot continue to line up at every scale.
 export function portrait(k, { skin, hair, c, cap = false, style = 0, glasses = false }) {
+  shape(k, skin, [
+    [0.434, 0, 0, 0.025],
+    [0.451, 0.071, 0.067, 0.018],
+    [0.485, 0.109, 0.108, 0.015],
+    [0.531, 0.122, 0.116, 0.012],
+    [0.61, 0.118, 0.119, 0.009],
+    [0.652, 0.094, 0.086],
+    [0.667, 0, 0],
+  ])
+  const rosy = new T.Color(skin).lerp(new T.Color(0xb62334), 0.3).getHex()
+  for (const side of [-1, 1]) {
+    shape(
+      k,
+      skin,
+      [
+        [0.503, 0, 0],
+        [0.522, 0.026, 0.024, 0.007],
+        [0.549, 0.03, 0.03],
+        [0.572, 0, 0],
+      ],
+      6,
+      0.119 * side,
+    )
+    k.box(rosy, 0.133 * side, 0.535, 0.02, 0.017, 0.026, 0.006, 0.66 * side)
+    if (!glasses) {
+      k.box(ink, 0.045 * side, 0.551, 0.12, 0.024, 0.04, 0.012, 0.22 * side)
+      k.box(white, 0.045 * side - 0.004, 0.56, 0.127, 0.011, 0.012, 0.005, 0.22 * side)
+      k.box(
+        shade(hair, 0.43),
+        0.046 * side,
+        0.585,
+        0.118,
+        0.035,
+        0.009,
+        0.009,
+        0.21 * side,
+        0,
+        -0.09 * side,
+      )
+      k.box(rosy, side * 0.065, 0.517, 0.099, 0.032, 0.012, 0.006, 0.79 * side)
+    } else {
+      k.box(ink, side * 0.102, 0.562, 0.069, 0.012, 0.013, 0.132, side * -0.08)
+      k.box(ink, side * 0.05, 0.551, 0.13, 0.097, 0.058, 0.015, 0.18 * side)
+      k.box(0x123956, side * 0.051, 0.549, 0.14, 0.077, 0.04, 0.01, 0.18 * side)
+      k.box(0x95e0da, side * 0.051 - 0.01, 0.553, 0.147, 0.031, 0.009, 0.005, 0.18 * side, 0, 0.8)
+    }
+  }
+  if (glasses) k.box(ink, 0, 0.559, 0.131, 0.061, 0.013, 0.021)
+  // Modelled bridge and small self-shaded underside of the nose.
   shape(
     k,
     skin,
     [
-      [0.434, 0, 0, 0.025],
-      [0.451, 0.071, 0.067, 0.018],
-      [0.483, 0.107, 0.107, 0.015],
-      [0.531, 0.12, 0.116, 0.012],
-      [0.611, 0.114, 0.117, 0.009],
-      [0.658, 0.083, 0.075],
-      [0.672, 0, 0],
+      [0.503, 0, 0, 0.113],
+      [0.514, 0.02, 0.021, 0.126, shade(skin, 0.74)],
+      [0.526, 0.017, 0.022, 0.124],
+      [0.545, 0, 0, 0.117],
     ],
-    10,
+    6,
   )
-  for (const side of [-1, 1]) {
-    k.blob(skin, 0.115 * side, 0.535, 0.003, 0.052, 0.067, 0.053)
-    k.blob(shade(skin, 0.68), 0.126 * side, 0.535, 0.018, 0.023, 0.039, 0.025)
-    k.blob(hair, 0.102 * side, 0.591, -0.001, 0.049, 0.097, 0.095)
-    k.box(ink, 0.045 * side, 0.551, 0.122, 0.021, 0.039, 0.011)
-    k.box(white, 0.045 * side - 0.002, 0.561, 0.13, 0.01, 0.012, 0.006)
-    if (!glasses) {
-      k.box(hair, 0.046 * side, 0.587, 0.118, 0.033, 0.009, 0.007, 0, 0, 0.14 * side)
-      k.blob(shade(skin, 0.82), side * 0.065, 0.514, 0.105, 0.036, 0.016, 0.011)
-    }
-    k.box(0x60242a, side * 0.025, 0.488, 0.116, 0.012, 0.012, 0.009)
-  }
-  k.blob(skin, 0, 0.521, 0.133, 0.046, 0.04, 0.043)
-  k.box(0x60242a, 0, 0.481, 0.116, 0.044, 0.012, 0.01)
-  if (glasses) {
-    k.box(ink, 0, 0.559, 0.131, 0.209, 0.012, 0.01)
-    for (const side of [-1, 1]) {
-      k.blob(0x14263a, side * 0.05, 0.549, 0.133, 0.096, 0.071, 0.036)
-      k.box(0x6eb7c2, side * 0.05 - 0.012, 0.558, 0.15, 0.026, 0.012, 0.007, 0, 0, 0.3)
-      k.box(ink, side * 0.102, 0.562, 0.069, 0.011, 0.012, 0.132, side * -0.08)
-    }
-  }
-  shape(k, hair, [
-    [0.461, 0, 0, -0.018],
-    [0.478, 0.083, 0.065, -0.058],
-    [0.52, 0.115, 0.086, -0.05],
-    [0.614, 0.132, 0.116, -0.028],
-    [0.661, 0.114, 0.095, -0.004],
-    [0.688, 0, 0],
-  ])
-  if (cap) {
-    shape(
-      k,
-      c,
-      [
-        [0.604, 0.114, 0.114],
-        [0.619, 0.14, 0.14],
-        [0.683, 0.129, 0.126],
-        [0.717, 0.085, 0.086],
-        [0.731, 0, 0],
-      ],
-      10,
-    )
-    k.blob(shade(c, 0.47), 0, 0.617, 0.112, 0.253, 0.031, 0.211)
-    k.blob(c, 0, 0.627, 0.114, 0.258, 0.031, 0.213)
-    k.blob(gold, 0, 0.731, 0, 0.042, 0.036, 0.042)
-    k.blob(white, 0, 0.665, 0.126, 0.061, 0.062, 0.015)
-    k.box(c, 0, 0.664, 0.135, 0.024, 0.023, 0.008, 0, 0, 0.78)
-    return
-  }
-  shape(
-    k,
-    hair,
-    [
-      [0.593, 0.114, 0.112],
-      [0.628, 0.134, 0.132],
-      [0.682, 0.107, 0.111],
-      [0.701, 0.054, 0.067],
-      [0.704, 0, 0],
-    ],
-    9,
-  )
-  for (let j = 0; j < 3; j++) {
-    const side = style % 2 ? 1 : -1
-    k.blob(
-      j === 1 ? shade(hair, 1.23) : hair,
-      (0.072 - j * 0.058) * side,
-      0.619 + 0.014 * j,
-      0.092,
-      0.092 + 0.017 * j,
-      0.092,
-      0.087,
-    )
-  }
-  if (style === 1 || style === 4) {
-    k.blob(hair, 0, 0.605, -0.148, 0.137, 0.156, 0.159)
-    k.blob(c, 0, 0.574, -0.153, 0.116, 0.068, 0.131)
-    k.blob(hair, 0, 0.489, -0.15, 0.13, 0.196, 0.109)
-  } else if (style === 2) {
-    for (const sign of [-1, 1]) {
-      k.blob(hair, sign * 0.094, 0.517, -0.061, 0.112, 0.225, 0.141)
-      k.blob(c, sign * 0.124, 0.585, 0.053, 0.045, 0.048, 0.041)
-    }
-  } else if (style === 3) {
-    for (let j = -2; j <= 2; j++) k.blob(hair, j * 0.05, 0.67 - 0.01 * j * j, 0.021, 0.11, 0.134, 0.202)
-  }
+  const smile = style === 0 || style === 4
+  for (const side of [-1, 1])
+    k.box(0x632133, 0.024 * side, 0.489, 0.115, 0.018, 0.01, 0.007, 0, 0, side * 0.51)
+  k.box(0x632133, 0, 0.483, 0.113, 0.04, smile ? 0.02 : 0.011, 0.011)
+  if (smile) k.box(white, 0, 0.488, 0.12, 0.034, 0.008, 0.005)
+  hairdo(k, hair, c, cap, style)
 }
 
 export function outfit(k, { c, skin, style = 0, pack = false, job }) {
   const belt = style === 2 ? 0x95324f : style === 3 ? 0x544567 : 0x29375a
+  const trim = shade(c, 0.46)
+  const striped = style === 1 || style === 4
   shape(k, belt, [
     [0.155, 0, 0],
-    [0.163, 0.096, 0.078],
-    [0.241, 0.096, 0.077],
-    [0.25, 0.083, 0.069],
+    [0.163, style === 2 ? 0.123 : 0.096, 0.078],
+    [0.241, 0.095, 0.077],
   ])
-  shape(k, skin, [
-    [0.399, 0.059, 0.059],
-    [0.462, 0.055, 0.051],
-  ])
-  shape(k, c, [
+  shape(
+    k,
+    skin,
+    [
+      [0.399, 0.059, 0.059],
+      [0.462, 0.055, 0.051],
+    ],
+    6,
+  )
+  const torso = [
     [0.216, 0.092, 0.079],
-    [0.234, 0.109, 0.091],
-    [0.326, 0.099, 0.082],
+    [0.234, 0.109, 0.091, 0, trim],
+  ]
+  if (striped) {
+    torso.push(
+      [0.273, 0.106, 0.087],
+      [0.298, 0.105, 0.086, 0, white],
+      [0.332, 0.107, 0.088],
+      [0.354, 0.111, 0.089, 0, white],
+    )
+  }
+  torso.push(
     [0.384, 0.116, 0.082],
     [0.419, 0.089, 0.067],
-    [0.43, 0.05, 0.047],
-  ])
-  shape(k, shade(c, 0.58), [
-    [0.216, 0.096, 0.08],
-    [0.228, 0.11, 0.093],
-  ])
-  shape(k, style === 1 ? white : shade(c, 0.55), [
-    [0.416, 0.076, 0.062],
-    [0.434, 0.057, 0.052],
-  ])
-  if (style === 1 || style === 4) {
-    for (const y of [0.276, 0.336])
-      shape(k, white, [
-        [y, 0.109, 0.092],
-        [y + 0.022, 0.109, 0.092],
-      ])
-  } else if (style === 2) {
-    shape(k, belt, [
-      [0.158, 0.126, 0.094],
-      [0.25, 0.104, 0.084],
-    ])
-    k.box(belt, 0, 0.286, 0.08, 0.126, 0.118, 0.019)
+    [0.432, 0.051, 0.049, 0, striped ? white : trim],
+  )
+  shape(k, c, torso)
+
+  if (style === 2) {
+    // Dungarees with two stitched braces and a kangaroo pocket.
+    k.box(belt, 0, 0.282, 0.079, 0.139, 0.12, 0.022)
+    k.box(shade(belt, 1.56), 0, 0.274, 0.094, 0.09, 0.047, 0.013)
+    k.box(white, 0.026, 0.291, 0.102, 0.018, 0.013, 0.006)
     for (const j of [-1, 1]) {
       k.box(belt, j * 0.057, 0.36, 0.073, 0.025, 0.115, 0.022, 0, 0, -0.11 * j)
-      k.blob(gold, j * 0.06, 0.324, 0.096, 0.023)
+      k.box(gold, j * 0.055, 0.331, 0.094, 0.016, 0.016, 0.008)
+      if (!pack) k.box(belt, j * 0.057, 0.328, -0.073, 0.025, 0.18, 0.022)
     }
-  } else {
-    k.box(white, -0.042, 0.36, 0.081, 0.057, 0.036, 0.014)
-    k.box(0xffad2d, -0.042, 0.363, 0.09, 0.027, 0.015, 0.006)
+  } else if (style === 3) {
+    // A warm-up shirt with two contrasting chevrons.
+    for (const j of [-1, 1]) {
+      for (const [y, color] of [
+        [0.339, white],
+        [0.306, trim],
+      ]) {
+        k.face(
+          color,
+          V(0, y, 0.088),
+          V(0.089 * j, y + 0.036, 0.062),
+          V(0.091 * j, y + 0.056, 0.06),
+          V(0, y + 0.02, 0.088),
+        )
+      }
+    }
+  } else if (!striped) {
+    for (const j of [-1, 1]) {
+      k.face(
+        white,
+        V(0, 0.373, 0.084),
+        V(j * 0.044, 0.383, 0.092),
+        V(j * 0.056, 0.42, 0.064),
+        V(j * 0.016, 0.408, 0.081),
+      )
+    }
+    k.box(trim, 0, 0.308, 0.083, 0.012, 0.144, 0.013)
+    for (const y of [0.27, 0.319, 0.368]) k.box(gold, 0, y, 0.093, 0.011, 0.011, 0.007)
+    k.box(white, -0.045, 0.36, 0.079, 0.045, 0.028, 0.014)
+    k.box(0xff9222, -0.045, 0.363, 0.087, 0.024, 0.013, 0.005)
   }
   for (const side of [-1, 1]) {
-    k.blob(c, side * 0.113, 0.358, 0.002, 0.104, 0.137, 0.141)
-    if (pack) k.box(0x532b27, side * 0.075, 0.357, 0.002, 0.025, 0.12, 0.146)
+    shape(
+      k,
+      c,
+      [
+        [0.291, 0, 0],
+        [0.3, 0.047, 0.057, 0, trim],
+        [0.316, 0.049, 0.06, 0, striped ? trim : white],
+        [0.368, 0.056, 0.073, 0, c, -side * 0.01],
+        [0.414, 0, 0, 0, c, -side * 0.04],
+      ],
+      6,
+      side * 0.126,
+    )
+    if (pack) {
+      k.box(0x532b27, side * 0.078, 0.352, 0, 0.025, 0.138, 0.158)
+      k.box(gold, side * 0.078, 0.342, 0.083, 0.029, 0.016, 0.011)
+    }
   }
   if (pack) {
-    k.box(0x573425, 0, 0.319, -0.099, 0.155, 0.175, 0.098)
-    k.blob(0xb96029, 0, 0.345, -0.131, 0.169, 0.172, 0.094)
-    k.box(0xda853c, 0, 0.293, -0.156, 0.132, 0.074, 0.048)
-    k.box(0xffd785, 0, 0.298, -0.184, 0.044, 0.023, 0.011)
+    shape(k, 0xb96029, [
+      [0.223, 0, 0, -0.105],
+      [0.236, 0.088, 0.056, -0.112, 0x743720],
+      [0.343, 0.096, 0.068, -0.11],
+      [0.357, 0.097, 0.071, -0.108, 0x743720],
+      [0.398, 0.075, 0.063, -0.098],
+      [0.412, 0, 0, -0.095],
+    ])
+    k.box(0xe39037, 0, 0.278, -0.163, 0.124, 0.067, 0.044)
+    k.box(0x7c3c25, 0, 0.289, -0.187, 0.107, 0.01, 0.008)
+    k.box(gold, 0.036, 0.276, -0.192, 0.013, 0.026, 0.009)
+    k.box(white, 0, 0.357, -0.174, 0.032, 0.032, 0.01, 0, 0, 0.785)
   }
   uniform(k, job)
 }
@@ -221,17 +408,62 @@ function uniform(k, job) {
   if (job === 17) for (const side of [-1, 1]) k.blob(gold, 0.102 * side, 0.72, 0, 0.115)
 }
 export function armShape(k, skin, band = false) {
-  k.beam(skin, V(0, 0, 0), V(0, -0.098, 0), 0.064, 0.073, true)
-  k.beam(skin, V(0, -0.095, 0), V(0, -0.159, 0.031), 0.061, 0.064, true)
-  if (band) k.cyl(white, 0, -0.134, 0.017, 0.036, 0.023, 0.036, 7, -0.4)
-  k.blob(skin, 0, -0.163, 0.037, 0.074, 0.079, 0.082)
+  const arm = [
+    [-0.201, 0, 0, 0.044],
+    [-0.185, 0.034, 0.034, 0.04],
+    [-0.157, 0.039, 0.039, 0.034],
+    [-0.141, 0.031, 0.033, 0.023],
+  ]
+  if (band) arm.push([-0.119, 0.033, 0.035, 0.016, white])
+  arm.push([-0.086, 0.031, 0.037, 0], [-0.014, 0.022, 0.026, 0])
+  shape(k, skin, arm, 6)
+  shape(
+    k,
+    skin,
+    [
+      [-0.18, 0, 0, 0.062],
+      [-0.159, 0.017, 0.022, 0.063],
+      [-0.143, 0, 0, 0.047],
+    ],
+    5,
+  )
 }
 export function legShape(k) {
-  k.cyl(0x343656, 0, -0.045, 0, 0.04, 0.117, 0.049, 7)
-  k.cyl(white, 0, -0.113, 0, 0.034, 0.056, 0.036, 7)
-  k.cyl(0x356199, 0, -0.101, 0, 0.036, 0.011, 0.037, 7)
-  k.blob(0x3b2530, 0, -0.154, 0.016, 0.094, 0.082, 0.145)
-  k.box(0xffedc9, 0, -0.172, 0.017, 0.088, 0.023, 0.127)
+  // A sneaker with a flat floor, raised leather heel, cream toecap and
+  // inset tongue. Each row connects directly to the next around the foot.
+  shape(
+    k,
+    0x343656,
+    [
+      [-0.19, 0, 0, 0.019],
+      [-0.19, 0.047, 0.082, 0.019],
+      [-0.17, 0.049, 0.084, 0.019, 0xffebb9],
+      [-0.151, 0.049, 0.08, 0.017, 0x322137],
+      [-0.143, 0.044, 0.078, 0.016, white],
+      [-0.124, 0.04, 0.045, 0, 0x944028],
+      [-0.12, 0.034, 0.037, 0, 0x322137],
+      [-0.105, 0.035, 0.037, 0, white],
+      [-0.094, 0.036, 0.038, 0, 0x3174ad],
+      [-0.077, 0.036, 0.038, 0, white],
+      [-0.071, 0.045, 0.045, 0, 0x242343],
+      [0.011, 0.051, 0.053],
+    ],
+    6,
+  )
+  k.face(
+    white,
+    V(-0.021, -0.143, 0.088),
+    V(0.021, -0.143, 0.088),
+    V(0.019, -0.134, 0.068),
+    V(-0.019, -0.134, 0.068),
+  )
+  k.face(
+    white,
+    V(-0.017, -0.13, 0.059),
+    V(0.017, -0.13, 0.059),
+    V(0.015, -0.126, 0.048),
+    V(-0.015, -0.126, 0.048),
+  )
 }
 
 const guestSurface = surface(lit.clone(), 'paint', true)
@@ -353,6 +585,7 @@ export function guests(scene, park) {
     arms: skins.map((skin, i) => batch((k) => armShape(k, skin, i % 2), 1520)),
   }
   const small = batch((k, slots) => compactGuests(k, looks, slots))
+  const distant = batch((k, slots) => compactGuests(k, looks, slots, true))
   const tools = [15, 16, 17].map((job) => batch((k) => uniform(k, job)))
   const balloons = palette.map((c) => batch((k) => balloon(k, 0.13, 0.22, 0.034, c, 0.8)))
   const umbrellas = palette.map((c) => batch((k) => parasol(k, c)))
@@ -435,7 +668,8 @@ export function guests(scene, park) {
       const left = !p.souvenir,
         right = !p.balloon && !umbrella && i !== 15
       if (pixels * scale < depth * detail) {
-        small(matrix, i, f, Number(left), Number(right))
+        const draw = pixels * scale < depth * 28 ? distant : small
+        draw(matrix, i, f, Number(left), Number(right))
         if (p.job) tools[i - 15](matrix)
       } else {
         full.bodies[i](matrix)

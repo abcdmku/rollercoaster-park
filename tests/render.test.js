@@ -96,6 +96,80 @@ test('a still camera reuses opaque scenery while drawing the live train and tran
   assert(!cache.use(view, false))
 })
 
+test('orthographic pans reuse colour and depth with the correct offsets and a fresh final zoom', () => {
+  const camera = new T.OrthographicCamera(-16, 16, 9, -9, 1, 201)
+  const scene = new T.Scene()
+  scene.fog = new T.Fog(0xaaccff, 90, 155)
+  const view = {
+    camera,
+    parkCam: camera,
+    lowPower: true,
+    lighting: 0,
+    canvas: { width: 800, height: 450 },
+    s: {},
+    world: scene,
+    sun: new T.DirectionalLight(),
+    fill: new T.HemisphereLight(),
+  }
+  const cache = new SceneryCache()
+  const lights = new T.Mesh()
+  lights.userData.staticShadow = true
+  lights.geometry.setAttribute('bulb', new T.Float32BufferAttribute([5], 1))
+  scene.add(lights)
+  cache.prepare(view)
+  assert(!cache.fixed.includes(lights))
+  let captures = 0
+  const renderer = {
+    autoClear: true,
+    setRenderTarget() {},
+    render(level, eye) {
+      if (eye === cache.expanded) {
+        captures++
+        assert(scene.fog.near > camera.far)
+        assert(eye.projectionMatrix.elements[0] < camera.projectionMatrix.elements[0])
+      }
+    },
+  }
+  const draw = (now) => {
+    camera.updateMatrixWorld()
+    const projection = camera.projectionMatrix.clone()
+    if (!cache.use(view, false, now)) return false
+    cache.draw(renderer, scene, camera, view.canvas)
+    assert.equal(scene.fog.near, 90)
+    assert.equal(scene.fog.far, 155)
+    assert(camera.projectionMatrix.equals(projection))
+    return true
+  }
+  assert(!draw(0))
+  assert(draw(16))
+  camera.position.set(3.01, -2.01, 5)
+  assert(draw(32))
+  assert.equal(captures, 1)
+  assert.equal(cache.offset.x, cache.padX + 75)
+  assert.equal(cache.offset.y, cache.padY - 50)
+  assert.equal(cache.offset.z, 0.025)
+  assert(Math.abs(cache.snapX) <= 1 / 800)
+  camera.position.set(12, 0, 0)
+  assert(draw(48))
+  assert.equal(captures, 2)
+  camera.zoom = 1.2
+  camera.updateProjectionMatrix()
+  assert(draw(64))
+  assert.equal(captures, 2)
+  assert(Math.abs(cache.ratio.value - 1 / 1.2) < 1e-8)
+  assert(draw(200))
+  assert.equal(captures, 3)
+  assert.equal(cache.ratio.value, 1)
+  camera.rotation.y += 0.1
+  assert(!draw(216))
+  assert(draw(232))
+  assert.equal(captures, 4)
+  view.lighting = 2
+  assert(!draw(248))
+  assert(draw(264))
+  assert.equal(captures, 5)
+})
+
 test('stationary scenery shadows are cached separately from moving train shadows', () => {
   const scene = new T.Scene()
   const building = new T.Mesh()

@@ -1,9 +1,22 @@
 // Compare builds on the same GPU, or use --software to test the CPU fallback.
+// node checks/performance.js [path] [--motion] [--modes=pan,drag,step] [--samples=64]
 import { chromium } from 'playwright'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
 
-const software = process.argv.includes('--software')
+const args = process.argv.slice(2)
+const option = (name) => args.find((arg) => arg.startsWith(name + '='))?.slice(name.length + 1)
+const path = args.find((arg) => !arg.startsWith('--')) || 'dist/Rollercoaster-Park.html'
+const software = args.includes('--software')
+const routes = ['park', 'pan', 'drag', 'zoom', 'orbit', 'walk', 'turn', 'step']
+const modes =
+  option('--modes')?.split(',') || (args.includes('--motion') ? routes : ['park', 'pan', 'walk', 'turn'])
+const samples = option('--samples')
+const count = samples == null ? (software ? 48 : 0) : Number(samples)
+if (modes.some((mode) => !routes.includes(mode))) throw Error('Available modes: ' + routes.join(','))
+if (samples != null && (!Number.isSafeInteger(count) || count < 4))
+  throw Error('Use --samples=N with at least four frames')
+
 const browser = await chromium.launch(
   software
     ? { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }
@@ -12,126 +25,184 @@ const browser = await chromium.launch(
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
-const path = process.argv.slice(2).find((arg) => !arg.startsWith('--')) || 'dist/Rollercoaster-Park.html'
 try {
-  await page.addInitScript((sync) => {
-    const pixel = new Uint8Array(4)
-    const frame = window.requestAnimationFrame.bind(window)
-    let sample
-    const gl = WebGL2RenderingContext.prototype
-    for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
-      const draw = gl[name]
-      gl[name] = function (...args) {
-        if (sample) {
-          sample.calls++
-          if (args[0] === this.TRIANGLES)
-            sample.triangles +=
-              (args[name.includes('Elements') ? 1 : 2] / 3) *
-              (name.endsWith('Instanced') ? args.at(-1) : 1)
+  await page.addInitScript(
+    ({ sync, count }) => {
+      const pixel = new Uint8Array(4)
+      const frame = window.requestAnimationFrame.bind(window)
+      let sample, test
+      const gl = WebGL2RenderingContext.prototype
+      for (const name of [
+        'drawElements',
+        'drawArrays',
+        'drawElementsInstanced',
+        'drawArraysInstanced',
+      ]) {
+        const draw = gl[name]
+        const index = name.includes('Elements') ? 1 : 2
+        const instanced = name.endsWith('Instanced')
+        gl[name] = function (...args) {
+          if (sample) {
+            sample.calls++
+            if (args[0] === this.TRIANGLES)
+              sample.triangles += (args[index] / 3) * (instanced ? args.at(-1) : 1)
+          }
+          return draw.apply(this, args)
         }
-        return draw.apply(this, args)
       }
-    }
-    window.samples = []
-    window.requestAnimationFrame = (fn) =>
-      frame((time) => {
-        const start = performance.now()
-        sample = { start, calls: 0, triangles: 0 }
-        if (window.panTest && time !== window.panTest.last) {
-          const test = window.panTest
-          test.last = time
-          // Oscillate within the same patch of park at any frame rate. Free
-          // panning eventually hits the map edge and starts timing empty land.
-          const phase = sync ? (test.count++ * Math.PI) / 16 : ((time - test.start) * Math.PI) / 1600
-          document.querySelector('#park').dispatchEvent(
-            new PointerEvent('pointermove', {
-              pointerId: 1,
-              pointerType: 'mouse',
-              clientX: 960 + Math.round(test.span * Math.sin(phase)),
+
+      const key = (type, key) =>
+        document
+          .querySelector('#park')
+          .dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }))
+      function move(t, time) {
+        if (t.mode === 'park' || t.mode === 'walk' || time === t.last) return
+        t.last = time
+        // Reverse along the starting promenade before reaching the end of the path.
+        if (t.mode === 'step') {
+          const next = Math.floor((time - t.start) / 800) % 2 ? 's' : 'w'
+          if (next !== t.key) {
+            if (t.key) key('keyup', t.key)
+            key('keydown', next)
+            t.key = next
+          }
+          return
+        }
+        // Fixed-frame tests trace the same path even if a slow device takes longer.
+        // Time-based tests traverse a full cycle in the 3.2s measurement window.
+        const phase = count ? (t.index * Math.PI) / 16 : ((time - t.start) * Math.PI) / 1600
+        const wave = Math.sin(phase)
+        const canvas = document.querySelector('#park')
+        if (t.mode === 'zoom') {
+          const deltaY = 280 * (t.wave - wave)
+          canvas.dispatchEvent(
+            new WheelEvent('wheel', {
+              clientX: 960,
               clientY: 540,
-              buttons: 1,
+              deltaY,
               bubbles: true,
+              cancelable: true,
             }),
           )
+          t.wave = wave
+          return
         }
-        fn(time)
-        if (sample.calls) {
-          const cpu = performance.now() - start
-          // Include queued GPU work when measuring the software renderer.
+        const orbit = t.mode === 'orbit'
+        const width = orbit ? 125 : t.mode === 'turn' ? 70 : 230
+        const height = orbit ? 29 : t.mode === 'drag' ? 125 : 0
+        canvas.dispatchEvent(
+          new PointerEvent('pointermove', {
+            pointerId: 1,
+            pointerType: 'mouse',
+            clientX: 960 + width * wave,
+            clientY: 540 + height * wave,
+            buttons: orbit ? 4 : 1,
+            bubbles: true,
+          }),
+        )
+      }
+      window.measure = async (mode) => {
+        let timer
+        try {
+          return await new Promise((done, reject) => {
+            test = { mode, start: performance.now(), index: 0, wave: 0, frames: [], done }
+            // A failed render loop must not leave the benchmark hanging.
+            let previous = 0
+            timer = setInterval(() => {
+              if (test.index === previous) reject(Error('No WebGL frames in ' + mode))
+              previous = test.index
+            }, 15000)
+          })
+        } finally {
+          clearInterval(timer)
+          if (test.key) key('keyup', test.key)
+          test = null
+        }
+      }
+      window.requestAnimationFrame = (fn) =>
+        frame((time) => {
+          if (!test && window.first) return fn(time)
+          const start = performance.now()
+          sample = { start, calls: 0, triangles: 0 }
+          if (test) move(test, time)
+          fn(time)
+          const result = sample
+          sample = null
+          if (!result.calls) return
+          result.cpu = performance.now() - start
           if (sync) {
             const ctx = document.querySelector('#park').getContext('webgl2')
             ctx.readPixels(2, 2, 1, 1, ctx.RGBA, ctx.UNSIGNED_BYTE, pixel)
           }
-          window.samples.push({ ...sample, cpu })
-        }
-        sample = null
-      })
-  }, software)
-  if (process.argv.includes('--low-power')) {
+          window.first ??= result
+          if (!test) return
+          test.index++
+          if (count ? test.index <= 12 : start - test.start < 800) return
+          const { frames } = test
+          frames.push(result)
+          if (count ? frames.length <= count : start - frames[0].start < 3200) return
+          const canvas = document.querySelector('#park')
+          test.done({ frames, size: [canvas.width, canvas.height] })
+        })
+    },
+    { sync: software, count },
+  )
+  if (args.includes('--low-power')) {
     await page.addInitScript(() => localStorage.setItem('rollercoaster-park-performance-mode', 'on'))
   }
   await page.goto(pathToFileURL(resolve(path)).href)
-  await page.waitForFunction(() => window.samples.length > 0)
+  await page.waitForFunction(() => window.first)
   console.log(
     path,
     await page.evaluate(() => {
       const ctx = document.querySelector('#park').getContext('webgl2')
       const ext = ctx.getExtension('WEBGL_debug_renderer_info')
-      return { renderer: ext && ctx.getParameter(ext.UNMASKED_RENDERER_WEBGL), first: samples[0] }
+      return { renderer: ext && ctx.getParameter(ext.UNMASKED_RENDERER_WEBGL), first: window.first }
     }),
   )
-  for (const mode of ['park', 'pan', 'walk', 'turn']) {
-    const moving = mode === 'pan' || mode === 'turn'
-    if (moving) {
-      await page.mouse.move(960, 540)
-      await page.mouse.down()
-      await page.evaluate(
-        (span) => {
-          window.panTest = { span, start: performance.now(), count: 0 }
-        },
-        mode === 'pan' ? 230 : 70,
-      )
-    }
-    if (mode === 'walk') {
-      await page.keyboard.press('Home')
-      await page.locator('[data-act="walk"]:visible').first().click()
+  for (const mode of modes) {
+    const button = mode === 'orbit' ? 'middle' : 'left'
+    const moving = ['pan', 'drag', 'orbit', 'turn'].includes(mode)
+    const walking = ['walk', 'turn', 'step'].includes(mode)
+    await page.keyboard.press('Home')
+    if (walking) {
+      await page.keyboard.press('x')
       await page.locator('.walk-hud').waitFor()
     }
-    const result = await page.evaluate(async (sync) => {
-      const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-      if (sync) {
-        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame)
-      } else await delay(800)
-      window.samples = []
-      if (sync) {
-        for (let i = 0; i < 16; i++) await new Promise(requestAnimationFrame)
-      } else await delay(3200)
-      const frames = window.samples
-      if (frames.length < 2) throw new Error('Too few WebGL frames to measure')
-      const times = frames.slice(1).map((s, i) => s.start - frames[i].start)
-      const avg = (numbers) => numbers.reduce((a, b) => a + b, 0) / numbers.length
-      const quantile = (numbers, q) => numbers.sort((a, b) => a - b)[Math.floor(numbers.length * q)]
-      const p = document.querySelector('#park')
-      return {
-        size: [p.width, p.height],
+    if (moving) {
+      await page.mouse.move(960, 540)
+      await page.mouse.down({ button })
+    }
+    const { frames, size } = await page.evaluate((mode) => window.measure(mode), mode)
+    if (moving) await page.mouse.up({ button })
+    if (walking) await page.keyboard.press('x')
+    if (errors.length) throw Error(errors.join('\n'))
+    // Charge the measured interval to the frame which initiated its work.
+    const times = frames.slice(1).map((s, i) => s.start - frames[i].start)
+    frames.pop()
+    const avg = (numbers) => numbers.reduce((a, b) => a + b, 0) / numbers.length
+    const quantile = (numbers, q) => numbers.sort((a, b) => a - b)[Math.floor(numbers.length * q)]
+    const triangles = frames.map((s) => s.triangles)
+    const calls = frames.map((s) => s.calls)
+    console.log(
+      mode,
+      JSON.stringify({
+        size,
+        frames: frames.length,
         fps: +(1000 / avg(times)).toFixed(1),
         meanMs: +avg(times).toFixed(2),
         medianMs: +quantile(times, 0.5).toFixed(2),
         p95Ms: +quantile(times, 0.95).toFixed(2),
         mainMs: +avg(frames.map((s) => s.cpu)).toFixed(2),
-        calls: Math.round(avg(frames.map((s) => s.calls))),
-        triangles: Math.round(avg(frames.map((s) => s.triangles))),
-      }
-    }, software)
-    console.log(mode, JSON.stringify(result))
-    if (moving) {
-      await page.evaluate(() => {
-        window.panTest = null
-      })
-      await page.mouse.up()
-    }
+        calls: Math.round(avg(calls)),
+        triangles: Math.round(avg(triangles)),
+        medianCalls: quantile(calls, 0.5),
+        p95Calls: quantile(calls, 0.95),
+        medianTriangles: quantile(triangles, 0.5),
+        p95Triangles: quantile(triangles, 0.95),
+      }),
+    )
   }
-  if (errors.length) throw Error(errors.join('\n'))
 } finally {
   await browser.close()
 }

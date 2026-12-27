@@ -22,36 +22,71 @@ import { trestle } from './site.js'
 import { beacon, boat } from './effects.js'
 import { Lake } from './water.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-// Group little clusters of lighter and darker leaves in local model space.
 import { surface } from './lighting.js'
 const foliage = surface(lit.clone(), 'foliage')
 // Trunks and crowns are closed solids. Their far sides are always hidden.
 foliage.side = T.FrontSide
+// Little sprays of leaves, sampled in tree coordinates. A volume wraps each
+// irregular silhouette without UV seams. Mipmaps merge the strokes in the
+// distance and the fast renderer uses only the model's painted colours.
+function leafSprays() {
+  const size = 32,
+    mask = size - 1
+  const pixels = new Uint8Array(size ** 3).fill(128)
+  const r = rng(1461)
+  for (let i = 0; i < 1500; i++) {
+    const x = Math.floor(r() * size),
+      y = Math.floor(r() * size),
+      z = Math.floor(r() * size)
+    const side = r() < 0.5 ? 1 : -1
+    function leaf(dx, dy, dz, shade) {
+      const ix = (x + dx * side) & mask,
+        iy = (y + dy) & mask,
+        iz = (z + dz) & mask
+      pixels[ix + size * (iy + size * iz)] = shade
+    }
+    leaf(0, 0, 0, 64)
+    leaf(0, 0, 1, 75)
+    leaf(1, 0, 0, 82)
+    leaf(1, 0, 1, 104)
+    leaf(0, 1, 0, 193)
+    leaf(1, 1, 0, 182)
+    leaf(0, 1, 1, 155)
+    leaf(-1, 2, 0, 207)
+    leaf(1, 1, 1, 161)
+    leaf(2, 1, 1, 178)
+  }
+  const volume = new T.Data3DTexture(pixels, size, size, size)
+  volume.format = T.RedFormat
+  volume.generateMipmaps = true
+  volume.minFilter = T.LinearMipmapLinearFilter
+  volume.magFilter = T.NearestFilter
+  volume.wrapS = volume.wrapT = volume.wrapR = T.RepeatWrapping
+  volume.needsUpdate = true
+  return volume
+}
+const leafVolume = leafSprays()
 const lightLeaves = foliage.onBeforeCompile
 foliage.onBeforeCompile = (shader) => {
   lightLeaves(shader)
+  shader.uniforms.leaves = { value: leafVolume }
   shader.vertexShader =
-    'varying vec3 leafPosition;\n' +
+    'varying vec3 leafCoord;\n' +
     shader.vertexShader.replace(
       '#include <begin_vertex>',
-      '#include <begin_vertex>\nleafPosition=position;',
+      '#include <begin_vertex>\nleafCoord=position*.6875;',
     )
   shader.fragmentShader =
-    'varying vec3 leafPosition;\n' +
+    'varying vec3 leafCoord;\nuniform highp sampler3D leaves;\n' +
     shader.fragmentShader.replace(
       '#include <color_fragment>',
       `
-    #include <color_fragment>
-    vec3 cell=floor(leafPosition*13.);
-    float leaf=fract(dot(fract(cell*vec3(.121,.213,.433)),cell.yzx+13.6));
-    vec3 patchID = floor(leafPosition*5.);
-    float cluster=fract(dot(fract(patchID*vec3(.146,.241,.442)),patchID.zxy+9.89));
-    vec3 footprint = fwidth(leafPosition);
-    float span = max(max(footprint.x,footprint.y),footprint.z);
-    leaf = mix(leaf,.5,smoothstep(.035,.115,span));
-    cluster = mix(cluster,.5,smoothstep(.09,.28,span));
-    diffuseColor.rgb *= .60+.65*leaf+.35*cluster;
-  `,
+      #include <color_fragment>
+      #if !PARK_ECONOMY
+      float leaf=texture(leaves,leafCoord).r-.52;
+      diffuseColor.rgb*=1.+leaf*vec3(1.55,1.12,.48)*smoothstep(.32,.55,leafCoord.y);
+      #endif
+    `,
     )
 }
 import { paving, tileUV } from './paving.js'
@@ -125,14 +160,6 @@ class SceneryKit extends Kit {
     if (Math.max(r, top) < 0.19) count = Math.min(count, 6)
     return super.cyl(c, x, y, z, r, h, top, count, rx, rz)
   }
-  // Painted joints and nail heads only need their exposed top.
-  mark(c, x, y, z, w, d) {
-    const l = x - w / 2,
-      r = x + w / 2,
-      a = z - d / 2,
-      b = z + d / 2
-    this.face(c, V(l, y, a), V(l, y, b), V(r, y, b), V(r, y, a))
-  }
 }
 
 // Let each camera cull whole sections of paving trim, shoreline, flowers
@@ -150,6 +177,18 @@ function addScenery(scene, groups) {
     mesh.userData.staticShadow = true
     scene.add(mesh)
   }
+}
+
+// Draw a single outward-facing tile edge. Touching level tiles have no side
+// between them, so the soil band and paving cannot overlap along the joint.
+function tileSide(k, c, x, z, a, b, bottom, top) {
+  const dx = (a - x) / 2,
+    dz = (b - z) / 2
+  const l = x + dx + dz,
+    r = x + dx - dz,
+    u = z + dz - dx,
+    v = z + dz + dx
+  k.face(c, V(l, bottom, u), V(l, top, u), V(r, top, v), V(r, bottom, v))
 }
 
 export function landscape(s, scene, anims) {
@@ -178,10 +217,6 @@ export function landscape(s, scene, anims) {
         c = edges.some((a) => ground(s, ...a).kind !== 'water')
           ? 0x45b8bb
           : pick([0x2189b5, 0x1e90b8, 0x1d93b7])
-      let min = Math.min(
-        h - 0.05,
-        ...edges.map((a) => height(s, ...a) - (ground(s, ...a).kind === 'water' ? 0.18 : 0)),
-      )
       const detail = section(sections, x, z)
       const start = land.vertices * 3
       if (holes.has(i)) {
@@ -218,10 +253,14 @@ export function landscape(s, scene, anims) {
           V(x + 0.5, h, z + 0.5),
           V(x + 0.5, h, z - 0.5),
         )
-      if (!holes.has(i) && min < h - 0.06) {
-        land.box(0xa07142, x, (h + min) / 2 - 0.05, z, 1, h - min + 0.03, 1)
-        land.box(water ? c : shade(c, 0.78), x, h - 0.045, z, 1, 0.086, 1)
-      }
+      if (!holes.has(i))
+        for (const [a, b] of edges) {
+          const bottom = height(s, a, b) - (ground(s, a, b).kind === 'water' ? 0.18 : 0)
+          if (bottom >= h) continue
+          const lip = Math.max(bottom, h - 0.09)
+          tileSide(land, water ? c : shade(c, 0.78), x, z, a, b, lip, h)
+          if (bottom < lip) tileSide(land, 0xa07142, x, z, a, b, bottom, lip)
+        }
       tileUV(land, uv, start, x, z, kind)
       if (!holes.has(i) && water && rand() < 0.7) {
         if (rand() < 0.15) {
@@ -308,24 +347,24 @@ export function landscape(s, scene, anims) {
         continue
       }
       const pavingStart = land.vertices * 3
-      land.box(plank ? wood : 0xc18b59, x, h / 2 + y / 2 + 0.014, z, 1, y - h + 0.064, 1)
-      land.box(color, x, y + 0.058, z, 0.995, 0.036, 0.995)
-      tileUV(land, uv, pavingStart, x, z, path)
-      if (plank || brick) {
-        for (let j = 0; j < 5; j++) {
-          const row = z - 0.405 + j * 0.2
-          detail.mark(plank ? 0x713f29 : 0xf0b38a, x, y + 0.082, row - 0.094, 1, 0.017)
-          if (brick) {
-            const shift = j % 2 ? 0.25 : 0
-            for (let a of [-0.49, 0.01])
-              detail.mark(0xf2b385, x + a + shift, y + 0.082, row + 0.0035, 0.018, 0.178)
-          } else {
-            detail.mark(0xf9b765, x, y + 0.0835, row - 0.071, 0.98, 0.012)
-            for (let side of [-1, 1])
-              detail.mark(0x714027, x + side * 0.388, y + 0.084, row, 0.029, 0.024)
-          }
-        }
+      // The pavement is one continuous surface. Shared edges meet exactly
+      // and only the exposed sides need a fascia.
+      const top = y + 0.076
+      land.face(
+        color,
+        V(x - 0.5, top, z - 0.5),
+        V(x - 0.5, top, z + 0.5),
+        V(x + 0.5, top, z + 0.5),
+        V(x + 0.5, top, z - 0.5),
+      )
+      for (const [a, b] of edges) {
+        const adjacent = key(a, b)
+        let bottom = h - 0.018
+        if (s.paths[adjacent] && !s.decks?.[adjacent]) bottom = Math.max(bottom, height(s, a, b) + 0.076)
+        if (bottom >= top) continue
+        tileSide(land, plank ? wood : 0xc18b59, x, z, a, b, bottom, top)
       }
+      tileUV(land, uv, pavingStart, x, z, path)
       for (let [a, b] of edges) {
         let dx = a - x,
           dz = b - z,
@@ -378,6 +417,7 @@ export function landscape(s, scene, anims) {
   while (uv.length < land.vertices * 2) uv.push(0.25, 0.25)
   g.geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.castShadow = false
+  g.renderOrder = 4
   g.userData.ground = true
   g.userData.noMirror = true
   scene.add(g)
@@ -385,98 +425,149 @@ export function landscape(s, scene, anims) {
   basement(scene, s, sub)
   return lake.build(scene)
 }
-export function tree(k, type, seed, distant = false, detail = 'full') {
-  let r = rng(seed),
-    pine = type === 'pine',
-    pink = type === 'pink'
-  const full = detail === 'full',
-    fast = detail === 'fast'
-  k.cyl(0x74422a, 0, 0.52, 0, 0.115, 1.04, 0.073, full ? 6 : 4)
-  let c = pine
-    ? [0x116347, 0x19783e, 0x258745, 0x1a7247][seed % 4]
-    : pink
-      ? 0xf98aa9
-      : [0x61ad24, 0x4c9e24, 0x369138, 0x6eae21][seed % 4]
-  if (pine) {
-    for (let j = 0; j < 4; j++) {
-      let radius = 0.72 - j * 0.104
-      k.cyl(
-        shade(c, 0.68 + 0.235 * j),
-        0,
-        0.93 + j * 0.418,
-        0,
-        radius,
-        1.07 - j * 0.038,
-        0,
-        fast ? 6 : 8,
-      )
-      if (distant || fast) continue
-      for (let i = 0; i < 6; i++) {
-        let a = (i * TAU) / 6 + j * 0.1
-        k.cyl(
-          shade(c, 0.69 + 0.216 * j + r() * 0.12),
-          Math.cos(a) * radius * 0.66,
-          0.66 + 0.434 * j,
-          Math.sin(a) * radius * 0.66,
-          radius * 0.38,
-          0.56,
-          0,
-          full ? 5 : 3,
-        )
+// Indexed crowns carry their own colours from the underside to the sunlit
+// leaves. Keep the gradients on the vertices so moving the camera never
+// changes the pattern or triggers a noise calculation per fragment.
+const canopyLobe = faceted(new T.DodecahedronGeometry(0.534)),
+  limb = faceted(new T.CylinderGeometry(0.54, 1, 1, 4, 1, true)),
+  twig = faceted(new T.CylinderGeometry(0.46, 1, 1, 3, 1, true)),
+  up = V(0, 1, 0)
+function tint(k, first, i, color) {
+  const start = (first + i) * 3
+  k.c[start] = Math.round(color.r * 65535)
+  k.c[start + 1] = Math.round(color.g * 65535)
+  k.c[start + 2] = Math.round(color.b * 65535)
+}
+function branch(k, shape, color, a, b, width) {
+  const dir = b.clone().sub(a)
+  const center = a.clone().lerp(b, 0.5)
+  const height = dir.length()
+  k.add(
+    shape,
+    color,
+    center.x,
+    center.y,
+    center.z,
+    width,
+    height,
+    width,
+    new T.Quaternion().setFromUnitVectors(up, dir.normalize()),
+  )
+}
+
+// The points of each bough droop below the inner skirt. A separate
+// underside closes the crown for visitors walking underneath.
+function needles(k, seed, distant, full, fast) {
+  const r = rng(seed * 711)
+  const spruce = [0x177150, 0x23733d, 0x228356, 0x18675a][seed % 4]
+  for (let j = 0; j < 4; j++) {
+    const tips = (fast ? [4, 4, 3, 3] : full ? [11, 11, 9, 8] : [8, 8, 7, 6])[j]
+    const radius = 0.79 - j * 0.122
+    const collar = full && !distant
+    const large = 2 * tips
+    const positions = [0, 1, 0, 0, -0.04, 0],
+      triangles = []
+    const trunk = new T.Color(spruce).multiplyScalar(0.46 + 0.12 * j)
+    const tip = new T.Color(spruce).lerp(new T.Color(0xbac73a), 0.041 + 0.031 * j)
+    const colors = [j === 3 ? tip : trunk, new T.Color(0x14403c)]
+    for (let i = 0; i < large; i++) {
+      const a = ((i + r() * 0.24) * TAU) / large + 0.4 * j
+      const point = i % 2 === 0
+      const scale = (point ? 0.92 : 0.61) + r() * 0.12
+      const height = (point ? -0.087 : 0.106) + r() * 0.12
+      positions.push(scale * Math.cos(a), height, scale * Math.sin(a))
+      colors.push(point ? tip.clone().multiplyScalar(0.88 + r() * 0.42) : trunk)
+      const p = i + 2,
+        q = 2 + ((i + 1) % large)
+      triangles.push(1, p, q)
+      if (collar) triangles.push(0, q + large, p + large, p + large, q + large, p, p, q + large, q)
+      else triangles.push(0, q, p)
+    }
+    if (collar) {
+      for (let i = 0; i < large; i++) {
+        const p = (i + 2) * 3
+        positions.push(positions[p] * 0.66, 0.39 + positions[p + 1] * 0.27, positions[p + 2] * 0.66)
+        colors.push(i % 2 ? trunk : tip)
       }
     }
-  } else {
-    // Keep the same seeded colours, volume and large lobes at each detail.
-    let accent = 0
-    const cluster = (color, x, y, z, w, h, d) => {
-      if (fast && w <= 0.55 && accent++ % 3) return
-      if (full) k.blob(color, x, y, z, w, h, d)
-      else k.add(w > 0.55 && (!fast || x === 0) ? crown : bud, color, x, y, z, w, h, d)
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+    g.setIndex(triangles)
+    g.computeVertexNormals()
+    const first = k.vertices
+    k.add(g, spruce, 0, 0.47 + 0.433 * j, 0, radius, 1.02 - j * 0.043, radius)
+    colors.forEach((c, i) => tint(k, first, i, c))
+  }
+}
+
+export function tree(k, type, seed, distant = false, detail = 'full') {
+  const r = rng(seed * 1123),
+    pine = type === 'pine',
+    pink = type === 'pink',
+    full = detail === 'full',
+    fast = detail === 'fast' || distant
+  const bark = pink ? 0x754448 : 0x82452b
+  const fork = V(pine ? 0 : 0.057, pine ? 0.86 : 0.79, 0)
+  branch(k, limb, bark, V(), fork, pine ? 0.131 : 0.156)
+  if (pine) {
+    needles(k, seed, distant, full, fast)
+    return
+  }
+  const dark = new T.Color(pink ? 0xad4260 : 0x166647)
+  const mid = new T.Color(
+    pink
+      ? [0xfc85ae, 0xf9819b, 0xe774ad, 0xf68094][seed % 4]
+      : [0x64aa28, 0x55a92e, 0x398c3d, 0x74b72a][seed % 4],
+  )
+  const light = new T.Color(pink ? 0xffe5cd : 0xd1dd4a)
+  const accent = rng(seed * 219)
+  function lobe(shape, x, y, z, w, h, d, shade) {
+    const first = k.vertices,
+      pos = shape.attributes.position
+    const rotation = new T.Quaternion().setFromAxisAngle(up, accent() * TAU)
+    k.add(shape, white, x, y, z, w, h, d, rotation)
+    const base = dark.clone().lerp(mid, shade)
+    const top = mid.clone().lerp(light, Math.min(1, shade * (pink ? 0.93 : 0.48)))
+    for (let i = 0; i < pos.count; i++) {
+      const t = Math.max(0, Math.min(1, pos.getY(i) + 0.4 + accent() * 0.19))
+      tint(k, first, i, base.clone().lerp(top, t))
     }
-    for (let j = 0; j < 8; j++) {
-      let a = (TAU * j) / 7,
-        h = 0.92 + r() * 0.55,
-        radius = 0.35 + r() * 0.2
-      cluster(
-        shade(c, 0.65 + (h - 0.92) * 0.91),
-        Math.cos(a) * radius,
-        h,
-        Math.sin(a) * radius,
-        0.92 + r() * 0.42,
-        0.98 + r() * 0.25,
-        1.02,
-      )
+  }
+  const shape = full && !distant ? canopyLobe : crown
+  const angle = r() * TAU
+  for (let j = 0; j < 6; j++) {
+    const a = angle + (j * TAU) / 6 + r() * 0.16
+    const radius = 0.51 + r() * 0.11,
+      h = 1.19 + r() * 0.29
+    const center = polar(radius, a, h)
+    if (j % 2 === 0) {
+      const start = fork.clone().multiplyScalar(0.64 + j * 0.04)
+      branch(k, twig, bark, start, center, 0.089)
     }
-    cluster(shade(c, 1.22), 0, 1.68, 0, 1.4, 1.29, 1.42)
-    if (distant) return
-    for (let i = 0; i < 33; i++) {
-      let a = (i * TAU) / 13,
-        b = r() * 0.93 + 0.12,
-        rad = 0.99 * Math.sin(b * PI * 0.52)
-      let x = rad * Math.sin(a),
-        z = rad * Math.cos(a),
-        y = 2.17 - b * b * 1.04
-      cluster(
-        shade(c, 1.35 + r() * 0.59 - b * 0.83),
-        x,
-        y,
-        z,
-        0.23 + r() * 0.25,
-        0.289 + r() * 0.237,
-        0.23 + r() * 0.21,
-      )
+    const scale = 1 + r() * 0.14,
+      tuftColor = 0.31 + r() * 0.44
+    lobe(shape, center.x, h, center.z, scale, 0.87 + r() * 0.23, scale, 0.14 + (h - 1.19) * 1.1)
+    if (fast) continue
+    const tuft = polar(radius + 0.27, a + 0.22, h + 0.155)
+    lobe(crown, tuft.x, tuft.y, tuft.z, 0.55, 0.59, 0.56, tuftColor)
+    if (full) {
+      for (let n = -1; n <= 1; n++) {
+        const p = polar(radius + 0.36, a + n * 0.28, h + accent() * 0.28)
+        lobe(crown, p.x, p.y, p.z, 0.39, 0.38, 0.4, 0.31 + accent() * 0.45)
+      }
     }
-    if (fast) return
-    for (let j = 0; j < 10; j++)
-      cluster(
-        shade(c, 1.15 + r() * 0.4),
-        r() * 1.17 - 0.61,
-        1.64 + r() * 0.38,
-        r() * 1.06 - 0.5,
-        0.5,
-        0.52,
-        0.54,
-      )
+  }
+  lobe(shape, 0, 1.69, 0, 1.48, 1.32, 1.51, 0.72)
+  if (fast) return
+  for (let j = 0; j < 4; j++) {
+    const a = angle + 0.34 + (j * TAU) / 4
+    const p = polar(0.46, a, 1.72 + r() * 0.13)
+    lobe(shape, p.x, p.y, p.z, 0.91, 0.81, 0.93, 0.58 + r() * 0.38)
+    if (full)
+      for (let i = -1; i <= 1; i++) {
+        const q = polar(0.52, a + i * 0.4, p.y + 0.28 + accent() * 0.086)
+        lobe(crown, q.x, q.y, q.z, 0.43, 0.35, 0.44, 0.58 + accent() * 0.42)
+      }
   }
 }
 export function prop(k, type, r) {
@@ -547,8 +638,13 @@ export function prop(k, type, r) {
       k.blob(gold, 0.16, 0.583, 0.514, 0.086)
       for (let j of [-1, 1]) {
         k.box(c, 0.224 * j, 1.264, 0, 0.616, 0.079, 1.067, 0, 0, -0.57 * j)
-        for (let i = -2; i <= 2; i++) k.box(c, 0.448 * j, 0.536, i * 0.186, 0.049, 1.068, 0.095)
+        k.face(white, V(-0.448, 1.161, 0.46 * j), V(0.448, 1.161, 0.46 * j), V(0, 1.412, 0.46 * j))
+        for (let i = -2; i <= 2; i++) k.box(c, 0.448 * j, 0.527, i * 0.181, 0.049, 1.054, 0.087)
+        k.box(0xa96539, 0.474 * j, 0.214, 0, 0.034, 0.078, 0.908)
       }
+      k.box(0x713330, 0, 0.725, -0.466, 0.55, 0.398, 0.052)
+      k.box(0x439fbe, 0, 0.725, -0.497, 0.476, 0.321, 0.024)
+      k.box(white, 0, 0.725, -0.516, 0.039, 0.327, 0.028)
       break
     }
     case 'picket':
@@ -586,20 +682,59 @@ export function prop(k, type, r) {
         k.box(white, 0, 0.127, a, 0.96, 0.167, 0.045)
         k.box(white, a, 0.127, 0, 0.045, 0.167, 0.96)
       }
-      k.box(0x618733, 0, 0.08, 0, 0.99, 0.15, 0.99)
-      k.box(0x338037, 0, 0.146, 0, 0.93, 0.12, 0.93)
+      k.box(0x28602d, 0, 0.1, 0, 0.879, 0.188, 0.879)
       let col = [0xff3b34, 0xffb901, 0xf84291, 0xdf252b, 0xfff9bd][Math.floor(r() * 5)]
-      for (let i = 0; i < 19; i++) {
-        let x = r() * 0.82 - 0.41,
-          z = r() * 0.82 - 0.41
-        k.blob(i % 4 ? col : i % 8 ? 0xffd312 : white, x, 0.23 + r() * 0.07, z, 0.15, 0.14, 0.16)
-      }
+      for (let i = 0; i < 4; i++)
+        for (let j = 0; j < 4; j++) {
+          const x = (i - 1.5) * 0.213 + (r() - 0.5) * 0.064,
+            z = (j - 1.5) * 0.213 + (r() - 0.5) * 0.064,
+            h = 0.24 + r() * 0.049
+          const outer = i === 0 || j === 0 || i === 3 || j === 3
+          // Four cupped petals around a contrasting centre. Twist each
+          // blossom independently without changing the park's random stream.
+          const phase = x * 37 + z * 58,
+            petal = outer ? col : white
+          const heart = V(x, h, z)
+          for (let p = 0; p < 4; p++) {
+            const a = phase + (p * PI) / 2,
+              u = Math.cos(a),
+              v = Math.sin(a)
+            const point = (length, width, dy) =>
+              V(x + u * length - v * width, h + dy, z + v * length + u * width)
+            k.face(
+              p % 2 ? 0x4c9630 : 0x72bf35,
+              V(x, 0.18, z),
+              point(0.116, 0.048, -0.015),
+              point(0.061, -0.036, 0.004),
+            )
+            k.face(
+              p % 2 ? shade(petal, 0.82) : petal,
+              heart,
+              point(0.057, 0.052, 0.026),
+              point(0.094, 0.005, 0.036 + 0.012 * u),
+              point(0.049, -0.037, 0.026),
+            )
+          }
+          k.face(
+            outer ? 0xffda42 : col,
+            V(x - 0.035, h + 0.023, z - 0.026),
+            V(x, h + 0.026, z + 0.039),
+            V(x + 0.035, h + 0.023, z - 0.026),
+          )
+        }
       break
     }
     case 'hedge':
-      k.box(0x2d8026, 0, 0.26, 0, 0.95, 0.52, 0.95)
+      k.box(0x236c35, 0, 0.208, 0, 0.94, 0.416, 0.94)
       for (let a of [-0.22, 0.22])
-        for (let b of [-0.22, 0.22]) k.blob(0x43982c, a, 0.52, b, 0.71, 0.4, 0.71)
+        for (let b of [-0.22, 0.22]) {
+          const first = k.vertices
+          k.add(crown, 0x478828, a, 0.441, b, 0.78, 0.52, 0.78)
+          const base = new T.Color(0x267036),
+            top = new T.Color(r() < 0.5 ? 0x84b92e : 0x65ac31)
+          for (let i = 0; i < crown.attributes.position.count; i++)
+            tint(k, first, i, base.clone().lerp(top, crown.attributes.position.getY(i) + 0.5))
+        }
       break
     case 'lamp':
       k.cyl(dark, 0, 0.09, 0, 0.185, 0.179, 0.156, 8)
@@ -642,8 +777,20 @@ export function prop(k, type, r) {
         k.box(dark, i, 0.14, 0, 0.07, 0.27, 0.31)
         k.box(dark, i, 0.39, -0.155, 0.06, 0.35, 0.045)
       }
-      for (let i = 0; i < 3; i++) k.box(0xc2652b, 0, 0.26, -0.1 + i * 0.112, 0.97, 0.065, 0.097)
-      for (let i = 0; i < 2; i++) k.box(0xe38939, 0, 0.43 + i * 0.115, -0.137, 0.97, 0.1, 0.045)
+      for (let i = 0; i < 3; i++)
+        k.box(i === 1 ? 0xa96539 : 0xc08b57, 0, 0.26, -0.1 + i * 0.112, 0.97, 0.065, 0.097)
+      for (let i = 0; i < 2; i++)
+        k.box(
+          i ? 0xc08b57 : 0xa96539,
+          0,
+          0.43 + i * 0.115,
+          -0.116 - i * 0.015,
+          0.97,
+          0.1,
+          0.045,
+          0,
+          -0.13,
+        )
       break
     case 'bin':
       k.cyl(teal, 0, 0.28, 0, 0.192, 0.56, 0.209, 8)
@@ -666,43 +813,92 @@ export function prop(k, type, r) {
       break
   }
 }
-export function fountain(k) {
-  k.cyl(0xc99059, 0, 0.185, 0, 1.46, 0.37, 1.48, 24)
-  ring(k, 0x885235, 1.456, 0.1, 0.081, 24)
-  ring(k, 0xffebad, 1.459, 0.153, 0.04, 24)
-  ring(k, 0x986035, 1.479, 0.31, 0.048, 24)
-  for (let i = 0; i < 48; i++) {
-    const a = (i * TAU) / 48,
-      p = polar(1.462, a)
-    k.box(i % 2 ? teal : 0x186496, p.x, 0.23, p.z, 0.045, 0.13, 0.166, -a)
-    k.box(i % 2 ? white : gold, p.x * 1.019, 0.23, p.z * 1.019, 0.035, 0.069, 0.069, -a, PI / 4)
-  }
-  for (let i = 0; i < 12; i++) {
-    const a = (i * TAU) / 12,
-      p = polar(0.218, a)
-    k.cyl(0xffd68d, p.x, 0.883, p.z, 0.038, 0.683, 0.046, 6)
-  }
-  for (let i = 0; i < 6; i++) {
-    const a = (i * TAU) / 6
-    const spray = (t) => polar(1.242 - 0.348 * t, a, 0.49 + 0.77 * t * (1 - t))
-    for (let j = 0; j < 6; j++)
-      k.glow(0.283).beam(j % 3 ? 0x89f5ff : white, spray(j / 6), spray((j + 1) / 6), 0.028)
-    k.blob(gold, 1.255 * Math.cos(a), 0.472, 1.255 * Math.sin(a), 0.151)
-  }
-  ring(k, gold, 0.737, 1.308, 0.067, 16)
-  k.cyl(0xffefcb, 0, 0.373, 0, 1.52, 0.155, 1.52, 16)
-  k.glow(0.44).cyl(0x32ccec, 0, 0.453, 0, 1.315, 0.035, 1.315, 16)
-  k.cyl(white, 0, 0.863, 0, 0.289, 0.83, 0.162, 10)
-  k.cyl(0xf8d093, 0, 1.23, 0, 0.22, 0.25, 0.72, 14)
-  k.cyl(white, 0, 1.37, 0, 0.746, 0.111, 0.746, 14)
-  k.cyl(0x48cdf6, 0, 1.45, 0, 0.69, 0.06, 0.69, 14)
-  k.cyl(0xfff1c9, 0, 1.63, 0, 0.175, 0.39, 0.13)
-  k.blob(gold, 0, 1.89, 0, 0.33)
-  for (let j = 0; j < 10; j++)
-    for (let i = 0; i < 8; i++) {
-      let pos = (v) => polar(0.61 + 0.52 * v, (j * PI) / 5, 1.48 + 0.32 * v - 1.335 * v * v)
-      k.glow(0.39).beam(i % 3 ? 0x86e4fb : white, pos(i / 8), pos((i + 1) / 8), 0.048)
+// Revolve the moulded stone rim as adjoining faces. The diamonds are inlaid
+// into the tile faces themselves, so they cannot flicker above the basin.
+function stoneBowl(k, count, profile) {
+  for (let i = 0; i < count; i++) {
+    const a = (i * TAU) / count,
+      b = ((i + 1) * TAU) / count
+    for (let j = 1; j < profile.length; j++) {
+      const [r0, h0] = profile[j - 1],
+        [r1, h1, c] = profile[j]
+      const p = polar(r0, a, h0),
+        q = polar(r1, a, h1),
+        u = polar(r1, b, h1),
+        v = polar(r0, b, h0)
+      if (c !== 'tile') {
+        k.face(c, p, q, u, v)
+        continue
+      }
+      const side = i % 2 ? 0x119586 : 0x1b5998
+      const l = p.clone().lerp(q, 0.5),
+        t = q.clone().lerp(u, 0.5),
+        r = u.clone().lerp(v, 0.5),
+        d = v.clone().lerp(p, 0.5)
+      k.face(side, p, l, d)
+      k.face(side, l, q, t)
+      k.face(side, t, u, r)
+      k.face(side, d, r, v)
+      k.face(i % 2 ? gold : white, l, t, r, d)
     }
+  }
+}
+function fountainArc(from, control, to, steps, radius) {
+  const path = new T.QuadraticBezierCurve3(from, control, to)
+  return new T.TubeGeometry(path, steps, radius, 3, false)
+}
+const lowJet = fountainArc(V(1.25, 0.456, 0), V(1.05, 0.951, 0), V(0.88, 0.385, 0), 6, 0.017),
+  spill = fountainArc(V(0.634, 1.446, 0), V(0.957, 1.675, 0), V(1.146, 0.38, 0), 8, 0.033)
+function spray(k, geometry, angle) {
+  const start = k.vertices
+  k.glow(0.36).add(geometry, white, 0, 0, 0, 1, 1, 1, new T.Quaternion().setFromAxisAngle(up, -angle))
+  // One bright edge catches the sky along the length of the stream.
+  const colors = [new T.Color(0xe4ffff), new T.Color(0x54c5ef), new T.Color(0x83edff)]
+  for (let i = 0; i < geometry.attributes.position.count; i++) tint(k, start, i, colors[(i % 4) % 3])
+}
+
+export function fountain(k) {
+  stoneBowl(k, 32, [
+    [1.478, 0],
+    [1.478, 0.097, 0x945636],
+    [1.443, 0.136, 0xf2b767],
+    [1.443, 0.292, 'tile'],
+    [1.504, 0.322, 0x925536],
+    [1.522, 0.402, 0xf7bc73],
+    [1.487, 0.448, 0xffe3a4],
+    [1.32, 0.448, 0xffefcb],
+    [1.29, 0.411, 0xfbc07d],
+    [1.29, 0.372, 0x45809b],
+  ])
+  k.glow(0.36).cyl(0x31c7ed, 0, 0.389, 0, 1.305, 0.029, 1.305, 32)
+  k.cyl(0x927461, 0, 0.475, 0, 0.402, 0.161, 0.351, 12)
+  k.cyl(white, 0, 0.85, 0, 0.284, 0.662, 0.148, 12)
+  for (let i = 0; i < 8; i++) {
+    const p = polar(0.212, (i * TAU) / 8)
+    k.cyl(0xf9bb64, p.x, 0.846, p.z, 0.052, 0.636, 0.038, 5)
+  }
+  stoneBowl(k, 20, [
+    [0.16, 1.09],
+    [0.296, 1.128, 0xe88b49],
+    [0.623, 1.219, 0xffebbe],
+    [0.74, 1.29, 0xf7bd65],
+    [0.731, 1.345, 0x1e8095],
+    [0.777, 1.366, gold],
+    [0.777, 1.433, white],
+    [0.715, 1.462, 0xffdda2],
+    [0.681, 1.405, 0x347b95],
+  ])
+  k.cyl(0x48cdf6, 0, 1.423, 0, 0.701, 0.027, 0.701, 20)
+  k.cyl(white, 0, 1.591, 0, 0.199, 0.349, 0.118, 12)
+  k.cyl(gold, 0, 1.74, 0, 0.153, 0.054, 0.145, 12)
+  k.blob(gold, 0, 1.89, 0, 0.338)
+  for (let i = 0; i < 6; i++) {
+    const a = (i * TAU) / 6,
+      p = polar(1.25, a)
+    k.blob(gold, p.x, 0.431, p.z, 0.153)
+    spray(k, lowJet, a)
+  }
+  for (let i = 0; i < 10; i++) spray(k, spill, (i * TAU) / 10)
 }
 export function decorations(s, scene, anims) {
   let sections = new Map(),

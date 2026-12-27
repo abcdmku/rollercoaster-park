@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { T } from '../src/kit.js'
-import { guests } from '../src/people.js'
+import { avatar, guests } from '../src/people.js'
 
 function crowd(people) {
   const scene = new T.Scene()
@@ -26,6 +26,66 @@ function crowd(people) {
 }
 
 const person = (x, z, seed = 1) => ({ id: seed + 1, seed, line: [x, z], dir: 0, route: [] })
+
+test('a friend keeps a free head pivot and flat sneaker soles on the walking plane', () => {
+  const friend = avatar({ slot: 1, color: '#2295bd' })
+  const bounds = new T.Box3()
+  for (const leg of friend.legs) {
+    bounds.setFromObject(leg)
+    assert.ok(Math.abs(bounds.min.y) < 1e-6)
+    const pos = leg.geometry.attributes.position
+    const sole = Array.from({ length: pos.count }, (_, i) =>
+      new T.Vector3().fromBufferAttribute(pos, i),
+    ).filter((v) => Math.abs(v.y + leg.position.y) < 1e-6)
+    bounds.setFromPoints(sole)
+    assert.ok(bounds.max.z - bounds.min.z > 0.12)
+    assert.ok(bounds.max.x - bounds.min.x > 0.07)
+  }
+  bounds.setFromObject(friend.head)
+  const brim = bounds.max.z
+  friend.head.rotation.y = Math.PI / 2
+  bounds.setFromObject(friend.head)
+  assert.ok(brim > 0.2 && Math.abs(bounds.max.x - brim) < 1e-6)
+})
+
+test('close-up costumes have no zero-area faces or duplicate tip triangles', () => {
+  const group = crowd(Array.from({ length: 15 }, (_, i) => person(i, 0, i)))
+  group.draw(0)
+  const a = new T.Vector3(),
+    b = new T.Vector3(),
+    c = new T.Vector3()
+  for (const layer of group.parts()) {
+    const {
+      index,
+      attributes: { position },
+    } = layer.geometry
+    for (let i = 0; i < index.count; i += 3) {
+      a.fromBufferAttribute(position, index.getX(i))
+      b.fromBufferAttribute(position, index.getX(i + 1))
+      c.fromBufferAttribute(position, index.getX(i + 2))
+      assert.ok(b.sub(a).cross(c.sub(a)).lengthSq() > 1e-16)
+    }
+  }
+  assert.ok(group.triangles() < 15 * 1400)
+})
+
+test('distant groups retain their poses and use fewer faces within the same draw budget', () => {
+  const camera = new T.OrthographicCamera(-20, 20, 11.25, -11.25, 0.1, 80)
+  const people = Array.from({ length: 15 }, (_, i) => ({
+    ...person(i, -2, i),
+    queuing: true,
+    lineMoving: true,
+  }))
+  const group = crowd(people)
+  group.draw(0.41, null, false, camera, 1080)
+  const medium = group.triangles()
+  const pose = () => group.compact().geometry.attributes.guestPose.array.slice(0, people.length * 4)
+  const original = pose()
+  group.draw(0.41, null, false, camera, 432, false, null, true)
+  assert.equal(group.parts().length, 2)
+  assert.deepEqual(pose(), original)
+  assert.ok(group.triangles() < medium * 0.72)
+})
 
 test('reusable batches hide in cutaway view and draw the current park after a reload', () => {
   const scene = new T.Scene()

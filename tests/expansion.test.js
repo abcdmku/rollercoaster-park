@@ -108,6 +108,9 @@ test('FIFO boarding, full queues, timed dispatch, laps and scheduled unloading',
   assert.equal(b.queueLimit, 6)
   assert.ok(waiting.slice(0, 6).every((p) => p.queuing))
   assert.ok(!waiting[6].queuing)
+  // Keep the rejected visitor away during the timed dispatch. Otherwise
+  // their next random destination can be this same ride, holding the gate.
+  waiting[6].wait = 8
   run(s, n, 2)
   for (const [i, p] of waiting.slice(0, 6).entries()) {
     assert.equal(p.line[0], 0)

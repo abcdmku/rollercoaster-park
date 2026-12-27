@@ -1,7 +1,133 @@
-import { T, V, white, steel, gold, wood, dark, red, palette } from './kit.js'
+import { T, V, white, steel, gold, wood, dark, red, palette, shade, teal } from './kit.js'
 import { RideKit as Kit } from './rideKit.js'
 import { supportClearance } from './supports.js'
 import { PI } from './park.js'
+
+function at(f, x, h) {
+  return f.p.clone().addScaledVector(f.right, x).addScaledVector(f.up, h)
+}
+
+// Straight runs can span two ties. Check both lateral and vertical frame
+// deviation so this never cuts a corner or flattens a bank transition.
+function railSections(frames, tolerance) {
+  const sections = [frames[0]]
+  const mid = V()
+  for (let i = 1; i < frames.length; i++) {
+    const a = frames[i - 1],
+      b = frames[i],
+      c = frames[i + 1]
+    if (
+      c &&
+      mid.lerpVectors(a.p, c.p, 0.5).distanceTo(b.p) +
+        mid.lerpVectors(a.right, c.right, 0.5).distanceTo(b.right) * 0.33 +
+        mid.lerpVectors(a.up, c.up, 0.5).distanceTo(b.up) * 0.22 <
+        tolerance
+    )
+      i++
+    sections.push(frames[i])
+  }
+  return sections
+}
+
+// Sweep a painted cross-section through the banked track. Adjacent segments
+// share the same ring of points, even across the loop and the closing joint.
+// The third entry colours the face leading to the next point in the ring.
+function sweep(k, frames, x, section) {
+  const ring = (f) => section.map(([dx, y]) => at(f, x + dx, y))
+  const start = ring(frames[0])
+  let prev = start
+  for (let i = 1; i < frames.length; i++) {
+    const next = i === frames.length - 1 ? start : ring(frames[i])
+    for (let j = 0; j < section.length; j++) {
+      const end = (j + 1) % section.length
+      k.face(section[j][2], prev[j], next[j], next[end], prev[end])
+    }
+    prev = next
+  }
+}
+
+// Taper the tie into the spine. A single folded rib replaces the two
+// intersecting rectangular beams, with the top seat inside the rail foot.
+function saddle(k, f, c, deep, close) {
+  const edge = (x, y) => at(f, x, y)
+  const outline = [
+    edge(-0.272, 0),
+    edge(0.272, 0),
+    ...(close ? [edge(0.272, -0.036)] : []),
+    edge(0.047, -0.144),
+    edge(-0.047, -0.144),
+    ...(close ? [edge(-0.272, -0.036)] : []),
+  ]
+  const side = (dx) => outline.map((p) => p.clone().addScaledVector(f.t, dx))
+  const front = side(0.03),
+    back = side(-0.03)
+  for (let i = 0; i < outline.length; i++) {
+    const j = (i + 1) % outline.length
+    if (i !== outline.length / 2) k.face(i === 0 ? c : deep, front[i], back[i], back[j], front[j])
+  }
+  if (close) {
+    k.face(c, front[0], front[1], front[2], front[5])
+    k.face(deep, front[5], front[2], front[3], front[4])
+    k.face(c, back[5], back[2], back[1], back[0])
+    k.face(deep, back[4], back[3], back[2], back[5])
+  } else {
+    k.face(c, ...front)
+    k.face(c, ...back.reverse())
+  }
+}
+
+export function steelRails(k, frames, c, lift) {
+  const deep = shade(c, 0.48),
+    shadow = shade(c, 0.27),
+    highlight = shade(c, 1.42)
+  const build = (target, close) => {
+    const profile = close
+      ? [
+          [-0.043, 0.009, deep],
+          [-0.022, -0.024, shadow],
+          [0.022, -0.024, deep],
+          [0.043, 0.009, c],
+          [0.036, 0.045, highlight],
+          [0.014, 0.063, 0xbfcbd2],
+          [-0.014, 0.063, highlight],
+          [-0.036, 0.045, c],
+        ]
+      : [
+          [-0.048, 0.014, deep],
+          [0, -0.031, deep],
+          [0.048, 0.014, c],
+          [0, 0.066, c],
+        ]
+    const sections = railSections(frames, close ? 0.002 : 0.014)
+    for (const x of [-0.223, 0.223]) sweep(target, sections, x, profile)
+    sweep(target, sections, 0, [
+      [-0.049, -0.215, shadow],
+      [0.049, -0.215, deep],
+      [0.07, -0.085, c],
+      [-0.07, -0.085, deep],
+    ])
+    for (let i = 0; i < frames.length - 1; i++) saddle(target, frames[i], c, deep, close)
+  }
+  // The map only needs the outer silhouette. Both variants are baked into
+  // the ride's existing geometry and use the same number of draw calls.
+  const old = k.closeUp
+  k.closeUp = true
+  build(k, true)
+  k.closeUp = old
+  if (k.far && !old) build(k.far, false)
+  for (let i = 0; i < frames.length - 1; i++) {
+    const f = frames[i],
+      next = frames[i + 1]
+    const id = i < lift ? 'chain' : f.id
+    if (id !== 'chain' && id !== 'brake' && id !== 'boost') continue
+    const color = id === 'chain' ? 0x485673 : id === 'boost' ? teal : dark
+    k.beam(color, f.p, next.p, 0.127, 0.112)
+    k.closeUp = true
+    const tooth = id === 'chain' ? (i % 2 ? 0xbfcbd2 : steel) : id === 'brake' ? gold : white
+    k.beam(tooth, at(f, -0.074, 0.066), at(f, 0.074, 0.066), 0.038)
+    k.closeUp = old
+  }
+}
 
 // Construct planks and channel walls from the same moving frame as the vehicle.
 export function railBed(k, frames, family, c) {
@@ -14,14 +140,30 @@ export function railBed(k, frames, family, c) {
     if (clear(a, b, size * 0.72)) k.beam(color, a, b, size)
   }
   let last
-  function at(f, x, h) {
-    return f.p.clone().addScaledVector(f.right, x).addScaledVector(f.up, h)
+  if (!water) {
+    const sections = railSections(frames, 0.005)
+    const bed = rail ? wood : c
+    const railTop = rail ? 0xbfcbd2 : 0xffecc7
+    for (const j of [-1, 1]) {
+      sweep(k, sections, j * 0.225, [
+        [-0.034, -0.01, steel],
+        [0.034, -0.01, steel],
+        [0.034, 0.059, railTop],
+        [-0.034, 0.059, steel],
+      ])
+      sweep(k, sections, j * 0.245, [
+        [-0.072, -0.177, shade(bed, 0.56)],
+        [0.072, -0.177, bed],
+        [0.072, -0.033, shade(bed, 1.34)],
+        [-0.072, -0.033, bed],
+      ])
+    }
   }
   for (let i = 0; i < frames.length - 1; i++) {
     const f = frames[i],
       next = frames[i + 1]
-    for (let j of [-1, 1]) {
-      if (water) {
+    if (water) {
+      for (let j of [-1, 1]) {
         k.face(
           i % 8 === 1 ? 0x54d4eb : 0x2ab8e4,
           at(f, 0, 0.013),
@@ -38,12 +180,7 @@ export function railBed(k, frames, family, c) {
         )
         k.beam(white, at(f, j * side, 0.164), at(next, j * side, 0.164), 0.05)
         if (i % 4 === 1) k.beam(white, at(f, 0.26 * j, 0.023), at(next, 0.28 * j, 0.023), 0.031)
-      } else {
-        k.beam(rail ? steel : 0xffecc7, at(f, j * 0.225, 0.025), at(next, j * 0.225, 0.025), 0.068)
-        k.beam(rail ? wood : c, at(f, j * 0.245, -0.105), at(next, j * 0.245, -0.105), 0.144)
       }
-    }
-    if (water)
       k.face(
         0x235767,
         at(f, -side, -0.15),
@@ -51,7 +188,7 @@ export function railBed(k, frames, family, c) {
         at(next, side, -0.15),
         at(next, -side, -0.15),
       )
-    else k.beam(timber, at(f, -side, -0.042), at(f, side, -0.042), 0.089, 0.14)
+    } else k.beam(timber, at(f, -side, -0.042), at(f, side, -0.042), 0.089, 0.14)
     if (f.id === 'chain' || f.id === 'brake') k.beam(f.id === 'chain' ? gold : dark, f.p, next.p, 0.128)
     if (f.p.y < 0.3 || f.id === 'station' || i % (water ? 6 : 4) !== 0) continue
     const top = f.p.y - 0.14,
@@ -89,6 +226,59 @@ export function railBed(k, frames, family, c) {
     last = { posts, index: i }
   }
 }
+// An open train shed with a louvred gable and standing seams. Each sheet
+// meets its neighbours edge to edge, leaving no flat decal over the roof.
+export function trainShed(k, c, x, z, length, width) {
+  const panels = Math.ceil(length * 4)
+  const left = x - length / 2
+  const step = length / panels
+  const accent = shade(c, 0.51)
+  const close = k.closeUp
+  for (const side of [-1, 1]) {
+    const eave = z + side * width
+    const ridgeAt = (i, h = 0) => V(left + step * i, 2.055 + h, z)
+    const edgeAt = (i, h = 0) => V(left + step * i, 1.694 + h, eave)
+    const panel = (col, a, b, y1, y2) => {
+      const sheet = [ridgeAt(a, y1), edgeAt(a, y1), edgeAt(b, y2), ridgeAt(b, y2)]
+      k.face(col, ...(side === 1 ? sheet : sheet.reverse()))
+    }
+    for (let i = 0; i < panels; i++) {
+      const col = i === 0 || i === panels - 1 ? accent : i % 2 ? c : shade(c, 0.82)
+      panel(col, i, i + 0.82, 0, 0)
+      panel(accent, i + 0.82, i + 0.9, 0, 0.021)
+      panel(c, i + 0.9, i + 1, 0.021, 0)
+      k.glow().blob(i % 2 ? 0xffd259 : 0xffe1a6, left + (i + 0.5) * step, 1.562, eave, 0.091)
+    }
+    k.box(white, x, 1.649, eave, length + 0.023, 0.112, 0.074)
+    k.box(accent, x, 1.6, eave, length + 0.032, 0.042, 0.092)
+    const end = x + (length / 2) * side
+    const gable = (dx, y, dz) => V(end + side * dx, y, z + dz)
+    k.face(0x245263, gable(0, 1.63, -side * width), gable(0, 2.04, 0), gable(0, 1.63, side * width))
+    k.box(white, end, 1.627, z, 0.078, 0.092, width * 2)
+    k.closeUp = true
+    for (let j = 0; j < 3; j++) {
+      const span = 0.476 - j * 0.114
+      k.box(teal, end + side * 0.014, 1.712 + j * 0.074, z, 0.024, 0.035, span * 2)
+    }
+    k.closeUp = close
+    for (const dir of [-1, 1]) {
+      k.beam(white, gable(0, 2.033, 0), gable(0, 1.67, dir * width), 0.079)
+      k.closeUp = true
+      k.beam(gold, gable(0.036, 1.66, dir * 0.31), gable(0.036, 1.849, dir * 0.14), 0.037)
+      k.closeUp = close
+    }
+    // Brass-rimmed clock facing the train on entry.
+    k.cyl(gold, end + side * 0.044, 1.81, z, 0.155, 0.085, 0.155, 12, 0, PI / 2)
+    k.closeUp = true
+    k.glow(0.26).cyl(white, end + side * 0.092, 1.81, z, 0.119, 0.024, 0.119, 12, 0, PI / 2)
+    k.beam(dark, gable(0.116, 1.81, 0), gable(0.116, 1.87, -0.052), 0.021)
+    k.beam(dark, gable(0.116, 1.81, 0), gable(0.116, 1.84, 0.049), 0.021)
+    k.closeUp = close
+  }
+  k.box(accent, x, 2.041, z, length + 0.093, 0.105, 0.143)
+  k.box(gold, x, 2.091, z, length + 0.105, 0.037, 0.081)
+}
+
 export function vehicle(family, index, paint) {
   const k = new Kit()
   if (family === 'flume') {

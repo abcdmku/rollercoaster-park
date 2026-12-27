@@ -1,9 +1,10 @@
-import { T, V, teal, white, dark, gold, steel, red, shade, fence, polar, pennant } from './kit.js'
+import { T, V, teal, white, dark, gold, steel, red, shade, fence, pennant } from './kit.js'
 import { RideKit as Kit } from './rideKit.js'
+import { tree } from './world.js'
 import { PI, TAU, key, rng } from './park.js'
 import { familyOf } from './families.js'
 import { carCount, registerTrack } from './operations.js'
-import { railBed, vehicle, spray } from './railArt.js'
+import { railBed, steelRails, trainShed, vehicle, spray } from './railArt.js'
 import { platform, brakePost } from './site.js'
 import { count as trainCount, markers, clearAhead, pitch, headOffset } from './blocks.js'
 import { steelSupports } from './supports.js'
@@ -146,26 +147,10 @@ export function coaster(b, k, group, animations, trains) {
       k.glow(0.95).box(i % 2 ? 0xffc44a : 0xffecca, q.x, q.y, q.z, 0.086, 0.082, 0.086)
     }
   }
-  if (family !== 'custom') railBed(k, frames, family, c)
-  else
-    for (let i = 0; i < count; i++) {
-      let { p } = frames[i],
-        next = frames[i + 1]
-      function point(f, x, y) {
-        return f.p.clone().addScaledVector(f.right, x).addScaledVector(f.up, y)
-      }
-      for (let j of [-0.223, 0.223])
-        k.beam(c, point(frames[i], j, 0.02), point(next, j, 0.02), 0.087, 0.087, true)
-      k.beam(deep, point(frames[i], 0, -0.148), point(next, 0, -0.148), 0.142, 0.142, true)
-      k.beam(c, point(frames[i], -0.276, 0), point(frames[i], 0.276, 0), 0.071, 0.078)
-      k.beam(c, point(frames[i], 0, -0.131), p, 0.065)
-      if (['chain', 'boost', 'brake'].includes(frames[i].id)) {
-        const col = { chain: gold, boost: teal, brake: dark }[frames[i].id]
-        k.beam(col, p, next.p, 0.139, 0.113)
-        k.beam(white, point(frames[i], -0.089, 0.066), point(frames[i], 0.089, 0.066), 0.042)
-      }
-    }
-  if (family === 'custom') steelSupports(k, frames)
+  if (family === 'custom') {
+    steelRails(k, frames, c, main ? 45 : custom ? 0 : 22)
+    steelSupports(k, frames)
+  } else railBed(k, frames, family, c)
   if (main) {
     gardens(k)
     // Alternating steps beside the chain lift.
@@ -185,18 +170,27 @@ export function coaster(b, k, group, animations, trains) {
   if (!custom) {
     let x = main ? -4.1 : -1.3,
       z = main ? 3.8 : 2.37
-    k.box(0xb28c67, x, 0.23, z, 3.35, 0.46, 1.47)
+    k.box(0x775743, x, 0.187, z, 3.32, 0.374, 1.43)
+    k.box(0xb28c67, x, 0.413, z, 3.35, 0.094, 1.47)
+    trainShed(k, c, x, z, 3.61, 0.765)
     for (let m of [-1, 1]) {
-      for (let n of [-1, 0, 1]) k.box(white, x + 1.42 * n, 1.088, z + m * 0.585, 0.098, 1.28, 0.091)
-      k.box(c, x, 1.813, z + m * 0.365, 3.61, 0.124, 0.959, 0, m * 0.425)
-      for (let i = -7; i <= 7; i++) {
-        k.box(shade(c, 0.63), x + i * 0.234, 1.879, z + m * 0.365, 0.029, 0.036, 0.96, 0, m * 0.425)
-        k.glow().blob(i % 2 ? 0xffd259 : 0xffe1a6, x + i * 0.234, 1.592, z + m * 0.752, 0.099)
+      const column = z + m * 0.585
+      k.box(gold, x, 0.463, z + m * 0.393, 3.29, 0.021, 0.062)
+      for (let n of [-1, 0, 1]) {
+        const post = x + 1.42 * n
+        k.box(white, post, 1.088, column, 0.098, 1.28, 0.091)
+        k.box(deep, post, 0.65, column, 0.139, 0.39, 0.14)
+        k.closeUp = true
+        k.box(gold, post, 0.831, column, 0.156, 0.047, 0.156)
+        k.box(gold, post, 1.506, column, 0.138, 0.071, 0.139)
+        for (const sign of [-1, 1]) {
+          k.beam(white, V(post, 1.296, column), V(post + sign * 0.319, 1.65, column), 0.069)
+        }
+        k.closeUp = false
       }
-      k.box(white, x, 1.657, z + m * 0.736, 3.59, 0.114, 0.082)
-      pennant(k, x + 1.54 * m, 1.95, z, gold)
+      k.box(white, x, 1.663, column, 3.53, 0.094, 0.105)
+      pennant(k, x + 1.54 * m, 2.077, z, gold)
     }
-    k.box(deep, x, 2, z, 3.68, 0.13, 0.145)
     fence(k, V(x - 1.57, 0.46, z + 0.69), V(x + 1.57, 0.46, z + 0.69), white)
   } else {
     if (b.blueprint) {
@@ -274,7 +268,7 @@ export function coaster(b, k, group, animations, trains) {
           ? V(0.18, 1.06, 0.04)
           : family === 'flume'
             ? V(0.37, 0.8, 0)
-            : V(0.106, 0.723, 0),
+            : V(0.072, 0.723, 0),
       look: V(3, 0.7, 0),
     }
     group.userData.seats.push(seat)
@@ -302,7 +296,10 @@ export function coaster(b, k, group, animations, trains) {
   }
   if (heads.length) {
     const lights = new Kit()
-    for (const side of [-1, 1]) lights.glow().blob(0xffffbc, 0.29, 0.392, side * 0.179, 0.083)
+    for (const side of [-1, 1]) {
+      lights.cyl(steel, 0.282, 0.392, side * 0.179, 0.058, 0.028, 0.054, 8, 0, PI / 2)
+      lights.glow().blob(0xffffbc, 0.298, 0.392, side * 0.179, 0.083)
+    }
     batches.push(rideInstances(group, lights, heads))
     for (const [j, rows] of passengers.entries()) {
       if (rows.length) batches.push(rideInstances(group, coasterRiders(j), rows, { passengers: true }))
@@ -315,39 +312,117 @@ export function coaster(b, k, group, animations, trains) {
     })
 }
 
+function passengerHead(k, skin, hair, z) {
+  // A flat central facet holds both eyes, even when the train banks.
+  const band = (y, center, radius) =>
+    Array.from({ length: 6 }, (_, i) => {
+      const a = ((i - 0.5) * PI) / 3
+      return V(center + Math.cos(a) * radius, y, z + Math.sin(a) * radius)
+    })
+  const chin = band(0.583, 0.018, 0.079)
+  const face = band(0.605, 0.019, 0.103)
+  const brow = band(0.689, 0.019, 0.103)
+  const fringe = band(0.703, 0.007, 0.12)
+  const crown = band(0.749, -0.005, 0.097)
+  for (let i = 0; i < 6; i++) {
+    const next = (i + 1) % 6
+    const side = (c, lower, upper) => k.face(c, lower[i], upper[i], upper[next], lower[next])
+    k.face(skin, chin[i], chin[next], V(0, 0.527, z))
+    side(skin, chin, face)
+    side(i === 2 || i === 3 || i === 4 ? hair : skin, face, brow)
+    side(hair, brow, fringe)
+    side(hair, fringe, crown)
+    k.face(shade(hair, 1.24), crown[next], crown[i], V(0, 0.778, z))
+  }
+  const dot = (c, dz, y, w, h) => {
+    const p = (dx, dy) => V(0.111, y + dy, z + dz + dx)
+    k.face(c, p(-w, -h), p(-w, h), p(w, h), p(w, -h))
+  }
+  for (const s of [-1, 1]) dot(0x281e31, 0.034 * s, 0.655, 0.008, 0.013)
+  dot(0x7a3b2c, 0, 0.62, 0.017, 0.005)
+  // The same silhouette and hairline can be read from twelve triangles at map scale.
+  for (let i = 0; i < 6; i++) {
+    const next = (i + 1) % 6
+    k.far.face(skin, brow[i], brow[next], V(0, 0.518, z))
+    k.far.face(hair, brow[next], brow[i], V(0, 0.798, z))
+  }
+}
+
 function coasterRiders(j) {
   const riders = new Kit()
   for (const v of [-1, 1]) {
-    riders.box([teal, red, 0x2674d1, white][(j + (v + 1)) % 4], 0, 0.472, v * 0.115, 0.181, 0.214, 0.194)
-    riders.blob(0xffb574, 0.022, 0.65, v * 0.115, 0.199, 0.223, 0.202)
-    riders.blob(j % 2 ? 0x522e26 : 0x4d271d, 0.003, 0.709, v * 0.115, 0.21, 0.145, 0.21)
+    const outfit = (j + v + 1) % 4
+    const top = [teal, red, 0x2674d1, white][outfit]
+    const skin = [0xffb574, 0xb96a43, 0xf8c690, 0xdf935e][outfit]
+    const hair = [0x512929, 0x281e31, 0xb66427, 0x4a3025][outfit]
+    const z = v * 0.117
+    riders.box(top, -0.016, 0.472, z, 0.164, 0.214, 0.163)
+    riders.closeUp = true
+    passengerHead(riders, skin, hair, z)
+    for (const s of [-1, 1]) {
+      const hand = V(0.252, 0.609, z + s * 0.045)
+      const elbow = V(0.109, 0.511, z + s * 0.075)
+      riders.beam(top, V(-0.016, 0.538, z + s * 0.078), elbow, 0.072)
+      riders.beam(skin, elbow, hand, 0.052)
+      riders.box(skin, hand.x, hand.y, hand.z, 0.062, 0.055, 0.053)
+    }
+    riders.closeUp = false
   }
   return riders
 }
 
 function coasterCar(body, deep) {
   const car = new Kit()
-  car.box(dark, 0, 0.122, 0, 0.57, 0.134, 0.52)
-  car.box(body, 0, 0.235, 0, 0.56, 0.192, 0.55)
-  for (let v of [-1, 1]) {
-    car.glow(0.23).box(0xffdc23, 0, 0.374, v * 0.247, 0.595, 0.154, 0.081)
-    car.box(deep, 0, 0.312, v * 0.288, 0.56, 0.064, 0.02)
-    car.box(0x343348, -0.18, 0.4, v * 0.123, 0.12, 0.365, 0.217)
+  const base = shade(body, 0.49),
+    rim = shade(body, 1.42)
+  car.box(dark, 0, 0.142, 0, 0.523, 0.144, 0.492)
+  car.box(base, 0, 0.254, 0, 0.548, 0.139, 0.454)
+  for (const v of [-1, 1]) {
+    // Folded enamel side panels flare above the running wheels. The racing
+    // stripe is part of the panel itself, so it cannot fight with its depth.
+    const p = (x, y, z) => V(x, y, z * v)
+    const back = (y, z) => p(-0.268, y, z)
+    const nose = (y, z) => p(0.275, y, z)
+    car.face(base, back(0.179, 0.221), nose(0.179, 0.221), nose(0.244, 0.281), back(0.244, 0.281))
+    car.face(body, back(0.244, 0.281), nose(0.244, 0.281), nose(0.31, 0.291), back(0.283, 0.291))
+    car.face(deep, back(0.283, 0.291), nose(0.31, 0.291), nose(0.35, 0.291), back(0.353, 0.291))
+    car.face(body, back(0.353, 0.291), nose(0.35, 0.291), nose(0.414, 0.291), back(0.472, 0.291))
+    car.face(rim, back(0.472, 0.291), nose(0.414, 0.291), nose(0.446, 0.252), back(0.504, 0.252))
+    car.face(body, back(0.504, 0.252), nose(0.446, 0.252), nose(0.31, 0.211), back(0.31, 0.211))
+    car.face(base, back(0.244, 0.281), back(0.472, 0.291), back(0.504, 0.252), back(0.246, 0.206))
+    car.face(body, nose(0.244, 0.281), nose(0.414, 0.291), nose(0.446, 0.252), nose(0.246, 0.206))
+    car.box(0x343348, -0.18, 0.416, v * 0.119, 0.127, 0.363, 0.22)
+    car.closeUp = true
+    car.box(0x535577, -0.152, 0.567, v * 0.119, 0.085, 0.109, 0.194)
+    for (const x of [-0.178, 0.178]) {
+      car.cyl(dark, x, 0.134, 0.227 * v, 0.073, 0.071, 0.073, 6, PI / 2)
+      car.cyl(steel, x, 0.134, 0.264 * v, 0.04, 0.014, 0.04, 6, PI / 2)
+    }
+    car.closeUp = false
   }
-  car.box(body, 0.228, 0.38, 0, 0.113, 0.222, 0.513)
+  car.box(body, 0.232, 0.361, 0, 0.102, 0.258, 0.539)
+  car.box(base, -0.256, 0.348, 0, 0.052, 0.231, 0.545)
   // A continuous crash pad with separate grips for the two seats.
   car.box(body, 0.258, 0.516, 0, 0.067, 0.093, 0.512)
   car.box(gold, 0.253, 0.563, 0, 0.075, 0.019, 0.507)
   car.closeUp = true
+  car.box(deep, 0.283, 0.27, 0, 0.024, 0.053, 0.498)
+  car.box(0x343348, 0.216, 0.508, 0, 0.037, 0.095, 0.473)
   for (const side of [-1, 1]) {
     const at = (z, y) => V(0.265, y, side * z)
+    car.face(
+      white,
+      V(0.286, 0.317, 0),
+      V(0.286, 0.412, side * 0.116),
+      V(0.286, 0.449, side * 0.116),
+      V(0.286, 0.385, 0),
+    )
     for (const z of [0.04, 0.211]) {
-      car.beam(steel, at(z, 0.555), at(z, 0.617), 0.018, 0.018, true)
-      car.blob(white, 0.265, 0.617, side * z, 0.023)
+      car.beam(steel, at(z, 0.555), at(z, 0.617), 0.018)
+      car.box(0xbfcbd2, 0.265, 0.617, side * z, 0.031, 0.031, 0.024)
     }
     car.beam(dark, at(0.043, 0.617), at(0.208, 0.617), 0.026, 0.026, true)
-    for (const z of [0.054, 0.194])
-      car.beam(gold, at(z, 0.617), at(z + 0.007, 0.617), 0.028, 0.028, true)
+    for (const z of [0.054, 0.194]) car.box(gold, 0.265, 0.617, side * (z + 0.004), 0.029, 0.029, 0.008)
   }
   car.closeUp = false
   return car
@@ -379,18 +454,15 @@ function gardens(k) {
       )
   }
   function fir(x, z, h) {
-    k.cyl(0x6d3622, x, h * 0.16, z, 0.074, h * 0.32, 0.053, 6)
-    for (let i = 0; i < 4; i++)
-      k.cyl(
-        [0x14603c, 0x1b713f, 0x21843d, 0x349643][i],
-        x,
-        h * (0.396 + 0.158 * i),
-        z,
-        h * (0.286 - i * 0.044),
-        h * 0.41,
-        0,
-        8,
-      )
+    // These trees line the path at the entrance. Keep the detailed boughs
+    // for walkers and bake simpler silhouettes into the map batch.
+    const seed = Math.round(h * 113)
+    k.at(x, 0, z, seed, h / 2.72)
+    k.closeUp = true
+    tree(k, 'pine', seed)
+    k.closeUp = false
+    if (k.far) tree(k.far, 'pine', seed, false, 'normal')
+    k.at()
   }
   for (let [x, z, h] of [
     [-4.7, -1.77, 2.64],

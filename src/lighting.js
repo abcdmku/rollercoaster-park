@@ -2,6 +2,7 @@ import * as T from 'three'
 import { goods, weather } from './park.js'
 import { rainfall, rippleShader } from './rain.js'
 import { lowPower, shadePark } from './shadows.js'
+import { brass, grainMap, steel, timber } from './finishes.js'
 
 // One small, world-aligned light field instead of hundreds of point lights.
 // RGB stores the local tint and falloff, alpha stores ground contact shade.
@@ -10,6 +11,7 @@ const size = 448,
 const pixels = new Uint8ClampedArray(size * size * 4)
 const field = new T.DataTexture(new Uint8Array(pixels.buffer), size, size)
 field.magFilter = field.minFilter = T.LinearFilter
+const grain = { value: grainMap() }
 export const atmosphere = {
   lowPower,
   parkLight: { value: field },
@@ -172,19 +174,23 @@ function updateSurface() {
 
 export function surface(material, finish = 'paint', fade = false) {
   const paint = finish === 'paint'
-  material.defaultAttributeValues = { bulb: [0], guestOpacity: [1] }
+  const coated = paint && !fade
+  material.defaultAttributeValues = { bulb: [0], guestOpacity: [1], coat: [0, 0, 0] }
   material.defines = { ...material.defines, PARK_ECONOMY: Number(lowPower.value) }
   material.onBeforeRender = updateSurface
   material.customProgramCacheKey = () => (fade ? finish + '-fade' : finish)
   material.onBeforeCompile = (shader) => {
     shadePark(shader)
     Object.assign(shader.uniforms, atmosphere)
+    if (coated) shader.uniforms.grain = grain
     const varyings =
       'varying vec3 parkPos;\n' +
+      (coated ? 'varying vec3 finishUV;\n' : '') +
       (paint ? 'varying float glowPower;\n' : '') +
       (fade ? 'varying float visitorAlpha;\n' : '')
     shader.vertexShader =
       varyings +
+      (coated ? 'attribute vec3 coat;\n' : '') +
       (paint ? 'attribute float bulb;\n' : '') +
       (fade ? 'attribute float guestOpacity;\n' : '') +
       shader.vertexShader.replace(
@@ -196,11 +202,13 @@ export function surface(material, finish = 'paint', fade = false) {
       #else
         parkPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;
       #endif
+      ${coated ? 'finishUV=vec3(coat.x,coat.yz/64.);' : ''}
       ${paint ? 'glowPower=bulb;' : ''}
       ${fade ? 'visitorAlpha=guestOpacity;' : ''}`,
       )
     shader.fragmentShader =
       varyings +
+      (coated ? 'uniform sampler2D grain;\n' : '') +
       `
       uniform sampler2D parkLight;
       uniform bool writeGlow;
@@ -236,13 +244,12 @@ export function surface(material, finish = 'paint', fade = false) {
       ${
         paint
           ? `
-        // Two widths of sheen give painted curved rails and enamel a clear highlight.
-        float daylight=clamp(dot(reflectedLight.directDiffuse,vec3(1.4)),0.,1.);
-        float h=max(0.,dot(reflect(-geometryViewDir,normal),sunDir));
-        float h2=h*h, h4=h2*h2, h8=h4*h4, h16=h8*h8, h32=h16*h16;
-        float spec=h4*(h16*.10+h32*h32*.22);
-        outgoingLight+=sunTint*daylight*sunOnFace*spec*(.32+.68*color);
-        outgoingLight+=fresnel*max(up+.26,0.)*vec3(.047,.069,.085)*(.3+color);
+        // Cool ambient shade under overhangs, bright warm planes facing
+        // the sun. Keep skin and clothing matte under the same light.
+        float sky=clamp(.39+.38*up+.26*sunOnFace,0.,1.);
+        outgoingLight+=reflectedLight.indirectDiffuse*
+          mix(vec3(-.34,-.24,.018),vec3(.095,.055,-.04),sky);
+        ${coated ? finishShader : ''}
         float buried=0.;
         if(under>0.) {
           buried=under*(1.-smoothstep(8.7,9.2,-parkPos.y));
@@ -257,8 +264,9 @@ export function surface(material, finish = 'paint', fade = false) {
           : finish === 'foliage'
             ? `
         // Warm translucent leaf tips and blue-green shadowed undersides.
-        outgoingLight*=mix(vec3(.61,.81,1.04),vec3(1.16,1.04,.78),smoothstep(-.4,.9,up));
-        outgoingLight+=color*vec3(1.5,.95,.45)*fresnel*sunOnFace*.29*sunTint;
+        float tips=smoothstep(-.32,1.05,up+.26*sunOnFace);
+        outgoingLight*=mix(vec3(.50,.74,1.01),vec3(1.24,1.06,.70),tips);
+        outgoingLight+=color*vec3(.28,.18,.08)*fresnel*sunOnFace*sunTint;
       `
             : `
         vec4 local=texture2D(parkLight,parkPos.xz/80.+.5);
@@ -292,3 +300,29 @@ export function surface(material, finish = 'paint', fade = false) {
   }
   return material
 }
+
+// One draw can contain enamel, timber and polished trim. The bright band on
+// metal follows the reflected horizon, while grain follows the model.
+const finishShader = `
+  float kind=finishUV.x;
+  if(kind>${steel - 0.5}){
+    bool bronze=kind>${brass - 0.5};
+    vec3 tint=bronze?vec3(1.,.68,.24):vec3(.68,.84,1.);
+    float skyReflection=2.*dot(geometryViewDir,normal)*up-dot(geometryViewDir,viewMatrix[1].xyz);
+    float ribbon=1.-smoothstep(.03,.27,abs(skyReflection-.31));
+    outgoingLight*=.79+.32*smoothstep(-.32,.22,skyReflection);
+    outgoingLight+=tint*sunTint*(.06+.26*sunOnFace)*(.4*fresnel+ribbon);
+  }
+  #if !PARK_ECONOMY
+    if(kind>${timber - 0.5} && kind<${timber + 0.5}){
+      float fibre=texture2D(grain,finishUV.yz).r-.5;
+      outgoingLight*=1.+fibre*vec3(1.7,2.05,2.24);
+    }else{
+      float daylight=clamp(dot(reflectedLight.directDiffuse,vec3(1.65)),0.,1.);
+      float h=dot(reflect(-geometryViewDir,normal),sunDir);
+      float glint=.07*smoothstep(.64,1.,h)+.28*smoothstep(.955,1.,h);
+      outgoingLight+=sunTint*daylight*sunOnFace*glint*(.45+.55*color);
+      outgoingLight+=fresnel*max(up+.26,0.)*vec3(.05,.08,.11)*(.3+color);
+    }
+  #endif
+`

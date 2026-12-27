@@ -19,15 +19,95 @@ import { RideKit as Kit } from './rideKit.js'
 import { rideInstances } from './rideInstances.js'
 import { PI, TAU } from './park.js'
 
+// Turn a painted profile around the centre. Consecutive panels meet at
+// exactly the same edge, without hidden cylinder lids or overlapping trim.
+// Each entry gives radius, height and the finish down to the next entry.
+export function turned(k, count, profile) {
+  const at = (i, r, y) => polar(r, (TAU * (i % count)) / count, y)
+  for (let j = 1; j < profile.length; j++) {
+    const [r, y, finish] = profile[j - 1]
+    const [s, h] = profile[j]
+    for (let i = 0; i < count; i++) {
+      const color = typeof finish === 'function' ? finish(i) : finish
+      if (!r) k.face(color, V(0, y, 0), at(i + 1, s, h), at(i, s, h))
+      else if (!s) k.face(color, at(i, r, y), at(i + 1, r, y), V(0, h, 0))
+      else k.face(color, at(i, r, y), at(i + 1, r, y), at(i + 1, s, h), at(i, s, h))
+    }
+  }
+}
+
+// A fluted striped tent for the gallopers and a pagoda with overlapping
+// green and cream gores for the chair swings. The valance hangs in folds
+// below the actual roof edge, with a contrasting hem and a light per fold.
+export function carnivalRoof(k, c, swing) {
+  const n = swing ? 16 : 20
+  const r = swing ? 2.47 : 3.18
+  const eave = swing ? 3.91 : 2.806
+  const height = swing ? 1.05 : 1.341
+  const underside = swing ? 0x174060 : 0x74203b
+  const trim = swing ? 0xffbf50 : 0xfca834
+  const darkPaint = shade(c, 0.57)
+  const edge = (i, radius, y) => polar(radius, (i * TAU) / n, y)
+  for (let i = 0; i < n; i++) {
+    const color = i % 2 ? (swing ? 0x76dfc3 : 0xffe7b5) : c
+    const waist = (v) => edge(v, r * 0.52, eave + height * (swing ? 0.286 : 0.39))
+    const top = (v) => edge(v, r * 0.155, eave + height * 0.92)
+    const rim = (v) => edge(v, r, eave)
+    const point = edge(i + 0.5, r * 0.75, eave + (swing ? 0.106 : 0.215))
+    const left = waist(i),
+      right = waist(i + 1),
+      a = rim(i),
+      b = rim(i + 1)
+    // Silhouette and stripe breaks are all cut into the canvas itself.
+    k.face(shade(color, 0.89), top(i), top(i + 1), right, left)
+    k.face(swing ? 0xfff1c3 : color, left, right, point)
+    k.face(color, left, point, a)
+    k.face(shade(color, 0.87), point, right, b)
+    k.face(swing ? darkPaint : color, a, point, b)
+    k.beam(trim, top(i), left, 0.047)
+    k.beam(trim, left, a, 0.046)
+    const hem = (t, dy) => {
+      const drop = [0.077, 0.186, 0.232, 0.186, 0.077][t]
+      return edge(i + t / 4, r - 0.035, eave - drop + dy)
+    }
+    for (let j = 0; j < 4; j++) {
+      const first = a.clone().lerp(b, j / 4)
+      const second = a.clone().lerp(b, (j + 1) / 4)
+      k.face(j < 2 ? color : shade(color, 0.77), first, second, hem(j + 1, 0), hem(j, 0))
+      k.face(trim, hem(j, 0), hem(j + 1, 0), hem(j + 1, -0.048), hem(j, -0.048))
+    }
+    const lamp = hem(2, -0.03)
+    k.glow().blob(i % 2 ? 0xffcc57 : 0xffefd4, lamp.x, lamp.y, lamp.z, 0.148)
+    k.glow().blob(0xffc746, a.x, a.y, a.z, 0.145)
+    // Brass buttons set on the ribs. Keep the tiny ones for close views.
+    for (let j = 1; j <= 3; j++) {
+      const v = left.clone().lerp(a, j / 4)
+      k.closeUp = j !== 2
+      k.glow(0.86).blob(0xffe7a0, v.x, v.y + 0.021, v.z, 0.105)
+    }
+    k.closeUp = false
+  }
+  turned(k, n, [
+    [0, eave + height, trim],
+    [r * 0.155, eave + height * 0.92, underside],
+    [0, eave + height * 0.9],
+  ])
+}
+
 function rider(k, x, y, z, i) {
   k.box(palette[(i + 2) % 6], x, y, z, 0.24, 0.276, 0.207)
   k.blob(0xffba79, x, y + 0.235, z, 0.238)
   k.blob(i % 2 ? 0x66392a : 0x362136, x, y + 0.315, z, 0.244, 0.14, 0.231)
 }
 function base(k, r, c) {
-  k.cyl(steel, 0, 0.096, 0, r, 0.192, r, 32)
-  k.cyl(white, 0, 0.215, 0, r, 0.058, r, 32)
-  k.cyl(0xe3b26e, 0, 0.271, 0, r - 0.12, 0.08, r - 0.12, 32)
+  turned(k, 24, [
+    [0, 0.311, (i) => (i % 2 ? 0xf0bd7c : 0xe3a665)],
+    [r - 0.41, 0.311, c],
+    [r - 0.163, 0.311, gold],
+    [r - 0.098, 0.288, white],
+    [r, 0.216, steel],
+    [r, 0],
+  ])
   for (let j = 0; j < 24; j++) {
     let a = (j * TAU) / 24,
       v = polar(r - 0.06, a)
@@ -129,19 +209,37 @@ function lookout(b, k, group, anims) {
   k.cyl(gold, 0, 11.993, 0, 0.705, 0.694, 0.077, 12)
   pennant(k, 0, 12.29, 0, red, 0.93)
   const cabin = new Kit()
-  cabin.cyl(c, 0, -0.595, 0, 1.047, 0.45, 1.952, 24)
-  cabin.cyl(white, 0, -0.33, 0, 1.949, 0.113, 1.945, 24)
-  cabin.cyl(0x237590, 0, 0, 0, 1.779, 0.648, 1.875, 24)
-  cabin.cyl(c, 0, 0.382, 0, 2.007, 0.165, 1.979, 24)
-  cabin.cyl(white, 0, 0.667, 0, 1.963, 0.433, 0.824, 24)
+  // The observation lounge wraps around the mast. A recessed waist and
+  // angled blue window band catch the light above a warm lower sill.
+  const panes = [0x246a91, 0x2c8caf, 0x409cbe, 0x247aa1]
+  turned(cabin, 24, [
+    [0.625, 0.884, white],
+    [0.986, 0.829, (i) => (i % 2 ? white : 0xfad09b)],
+    [1.952, 0.477, gold],
+    [2.043, 0.411, c],
+    [2.008, 0.302, 0x133755],
+    [1.873, 0.267, 0x87d9de],
+    [1.85, 0.139, (i) => panes[i % 4]],
+    [1.789, -0.229, 0x143552],
+    [1.79, -0.285, white],
+    [1.949, -0.317, gold],
+    [1.932, -0.401, c],
+    [1.041, -0.825, 0x234157],
+    [0.625, -0.815, steel],
+    [0.625, 0.884],
+  ])
   for (let i = 0; i < 24; i++) {
-    let a = (i * TAU) / 24,
-      v = polar(1.813, a)
-    cabin.box(white, v.x, 0, v.z, 0.081, 0.672, 0.089, -a)
-    let bulb = polar(1.951, a)
-    cabin.glow().blob(i % 2 ? gold : red, bulb.x, 0.372, bulb.z, 0.149)
-    let window = polar(1.844, a + 0.139)
-    cabin.glow(0.38).box(0xffce7f, window.x, 0.019, window.z, 0.043, 0.42, 0.213, -a - 0.139, 0, -0.12)
+    const a = (i * TAU) / 24
+    cabin.beam(white, polar(1.792, a, -0.298), polar(1.879, a, 0.311), 0.069)
+    const lamp = polar(2.008, a)
+    cabin.glow().blob(i % 2 ? gold : red, lamp.x, 0.371, lamp.z, 0.135)
+    if (i % 3 === 0) {
+      const angle = a + PI / 24
+      const reflection = polar(1.839, angle)
+      cabin
+        .glow(0.42)
+        .box(0xffde99, reflection.x, -0.058, reflection.z, 0.043, 0.32, 0.138, -angle, 0, -0.158)
+    }
   }
   const m = cabin.mesh()
   group.add(m)
@@ -176,6 +274,17 @@ function orbit(b, k, group, anims) {
     k.cyl(c, 0, 5.65, side * 1.835, 0.689, 0.406, 0.689, 16, PI / 2)
     k.cyl(gold, 0, 5.65, side * 2.057, 0.54, 0.132, 0.54, 12, PI / 2)
     k.cyl(red, 0, 5.65, side * 2.149, 0.281, 0.134, 0.281, 8, PI / 2)
+    const badge = (j, radius, depth) =>
+      V(Math.sin((j * PI) / 5) * radius, 5.65 + Math.cos((j * PI) / 5) * radius, side * depth)
+    for (let i = 0; i < 10; i++) {
+      const tip = i % 2 === 0
+      k.face(
+        tip ? 0xffec88 : 0xf8911c,
+        badge(i, tip ? 0.438 : 0.178, 2.238),
+        badge(i + 1, tip ? 0.178 : 0.438, 2.238),
+        badge(0, 0, 2.343),
+      )
+    }
   }
   k.cyl(steel, 0, 5.65, 0, 0.214, 3.77, 0.214, 10, PI / 2)
   const pivot = new T.Group(),

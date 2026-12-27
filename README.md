@@ -48,7 +48,7 @@ Use **V** to switch between the isometric building view and a perspective camera
 
 The camera and sun/moon buttons sit beside the calendar on wider screens. **Red flag → View options** has the same controls on small screens. Your lighting and camera are local to this session. They do not affect the simulation or other players. Cutaway uses bright lighting so the underground layout stays legible.
 
-Desktop play starts in **Classic**. Inked edges, fine ordered dithering and a limited paint palette give the park its pixel texture while keeping small details visible. Open the eye menu and choose **Art style** to switch to **Smooth** for softer gradients or **Pixels** for chunky 256-colour first-person views. Small touchscreens start in Pixels. Your controls always stay at screen resolution.
+Desktop play starts in **Classic**. Inked edges bring out the shapes of the rides. The pixel detail follows the surfaces of the park as you move, from the brickwork on paths to the grain on wooden beams. Open the eye menu and choose **Art style** to switch to **Smooth** for softer edges or **Pixels** for chunky 256-colour first-person views. Small touchscreens start in Pixels. Your controls always stay at screen resolution.
 
 For a night tour, try **Signal Bay**. Watch the lighthouse beam cross the water, follow the steam trains or board the Sky Wheel. Pause to compare the same view under all three skies.
 
@@ -220,7 +220,7 @@ Use **Export file** to keep an independent copy or move a park between browsers.
 
 Install dependencies with `npm ci`, then run `npm run dev`. Use `npm run build` to create a static site and the self-contained HTML file. Run `npm test` for simulation, construction, walking and save checks. To run the browser checks, install Chromium with `npx playwright install chromium` and run `npm run playtest`.
 
-After a build, `npm run benchmark` measures frame times, draw calls and triangles for a 1920 × 1080 park overview, a pan and a walking view in Chromium. Use `npm run benchmark -- --low-power` for Fast mode or `npm run benchmark -- --software` for a synchronized SwiftShader test. Compare runs on the same machine with other graphics applications idle. Run `node checks/simulation.js` to measure simulation CPU time separately.
+After a build, `npm run benchmark` measures frame times, draw calls and triangles for a 1920 × 1080 park overview, a pan and a walking view in Chromium. Add `--motion` to test diagonal dragging, wheel zoom, orbit and walking along a path. Use `npm run benchmark -- --low-power` for Fast mode or `npm run benchmark -- --software --motion --samples=64` for a synchronized SwiftShader test. Compare runs on the same machine with other graphics applications idle. Run `node checks/simulation.js` to measure simulation CPU time separately.
 
 The construction windows use a pre-rendered thumbnail sheet. Run `node scripts/catalogue.mjs` after changing catalogue entries or their models and include the regenerated `src/catalogue.png` with the change.
 

@@ -45,6 +45,18 @@ test('Auto takes a faster path through severe stalls and backs off failed recove
   assert.equal(budget.tier, 2)
 })
 
+test('Auto responds within a short, slow camera drag and ignores a single missed frame', () => {
+  const budget = new FrameBudget()
+  let now = 0
+  for (let i = 0; i < 12; i++) budget.observe((now += 33), true, true)
+  assert.equal(budget.tier, 0)
+  budget.observe((now += 16), true, true)
+  budget.observe((now += 100), true, true)
+  assert.equal(budget.tier, 0)
+  for (let i = 0; i < 8; i++) budget.observe((now += 33), true, true)
+  assert.equal(budget.tier, 1)
+})
+
 test('known software renderers start smaller and explicit modes stay pinned', () => {
   const match = (s) =>
     softwareRenderer({

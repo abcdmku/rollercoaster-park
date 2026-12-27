@@ -2,6 +2,7 @@ import { Kit, T, V, white, steel, gold, red, wood, dark, teal, shade, pennant } 
 import { PI, height, key, pathY, pathLink } from './park.js'
 import { families } from './families.js'
 import { vectors, design } from './track.js'
+import { trainShed } from './railArt.js'
 
 export function platform(k, b, c, x = 0, z = 0, y = 0) {
   const n = b.size,
@@ -35,15 +36,7 @@ export function platform(k, b, c, x = 0, z = 0, y = 0) {
     k.at()
     return
   }
-  for (let side of [-1, 1]) {
-    for (let i = 0; i < n * 3; i++)
-      k.glow().box(0xffcc72, i / 3 - 0.34, 1.567, side * 0.642, 0.102, 0.083, 0.094)
-    k.box(white, q, 1.656, 0.638 * side, n + 0.13, 0.129, 0.09)
-    k.box(c, q, 1.84, 0.344 * side, n + 0.21, 0.102, 0.803, 0, 0.445 * side)
-    for (let i = 0; i < n * 4; i++)
-      k.box(shade(c, 0.7), i * 0.25 - 0.406, 1.887, 0.344 * side, 0.034, 0.054, 0.793, 0, 0.445 * side)
-  }
-  k.box(white, q, 2.033, 0, n + 0.211, 0.088, 0.096)
+  trainShed(k, c, q, 0, n + 0.21, 0.653)
   pennant(k, 0, 2.03, 0, gold)
   pennant(k, n - 1, 2.03, 0, c)
   k.at()

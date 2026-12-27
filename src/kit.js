@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { surface } from './lighting.js'
+import { finishFor, timber } from './finishes.js'
 import { PI, TAU } from './park.js'
 export { T }
 export const V = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
@@ -69,6 +70,7 @@ export class Kit {
       this.positions = grow(this.positions, length)
       this.c = grow(this.c, length)
       this.n = grow(this.n, length)
+      if (this.finish) this.finish = grow(this.finish, length)
     }
     if (this.indices + indices > this.idx.length) this.idx = grow(this.idx, this.indices + indices)
   }
@@ -95,9 +97,25 @@ export class Kit {
     this.brightness = power
     return this
   }
+  // Only batches with specialty finishes need this channel. Record grain
+  // before rotating or instancing a part so it follows the length of its beam.
+  coat(kind, w, h, d) {
+    const out = (this.finish ??= new Uint8Array(this.c.length))
+    const i = 3 * this.vertices
+    out[i] = kind
+    if (kind !== timber) return
+    const x = pt.x * w,
+      y = pt.y * h,
+      z = pt.z * d
+    const along = h >= w && h >= d ? y : w >= d ? x : z
+    const across = x + y + z - along
+    out[i + 1] = Math.round(128 + Math.max(-127, Math.min(127, along * 20)))
+    out[i + 2] = Math.round(128 + Math.max(-127, Math.min(127, across * 56)))
+  }
   add(g, c, x, y, z, w, h, d, q) {
     let { position, normal } = g.attributes,
       k = this.vertices,
+      kind = finishFor(c),
       col = color(c)
     this.reserve(position.count, g.index?.count ?? position.count)
     if (q) mat.makeRotationFromQuaternion(q).scale(size.set(w, h, d))
@@ -105,7 +123,9 @@ export class Kit {
     mat.setPosition(x, y, z).premultiply(this.frame)
     nm.getNormalMatrix(mat)
     for (let i = 0; i < position.count; i++) {
-      pt.fromBufferAttribute(position, i).applyMatrix4(mat)
+      pt.fromBufferAttribute(position, i)
+      if (kind) this.coat(kind, w, h, d)
+      pt.applyMatrix4(mat)
       n.fromBufferAttribute(normal, i).applyMatrix3(nm).normalize()
       this.vertex(col)
     }
@@ -167,13 +187,16 @@ export class Kit {
   }
   face(c, ...vs) {
     let f = this.vertices,
+      kind = finishFor(c),
       co = color(c)
     this.reserve(vs.length, vs.length === 4 ? 6 : 3)
     n.crossVectors(pt.subVectors(vs[1], vs[0]), dir.subVectors(vs[2], vs[0]))
       .normalize()
       .transformDirection(this.frame)
     for (let v of vs) {
-      pt.copy(v).applyMatrix4(this.frame)
+      pt.copy(v)
+      if (kind) this.coat(kind, 1, 1, 1)
+      pt.applyMatrix4(this.frame)
       this.vertex(co)
     }
     this.idx[this.indices++] = f
@@ -191,6 +214,8 @@ export class Kit {
     g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3))
     g.setAttribute('color', new T.Uint16BufferAttribute(this.c.subarray(0, length), 3, true))
     g.setAttribute('normal', new T.Int16BufferAttribute(this.n.subarray(0, length), 3, true))
+    if (this.finish && material === lit)
+      g.setAttribute('coat', new T.Uint8BufferAttribute(this.finish.subarray(0, length), 3))
     if (this.bulbs) {
       const bulb = new Float32Array(this.vertices)
       for (const [start, end, power] of this.bulbs) bulb.fill(power, start, end)

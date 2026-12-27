@@ -40,6 +40,8 @@ export class Lake {
 const waves = lit.clone()
 const lakeUniforms = {
   lakeImage: { value: null },
+  lakeProjection: { value: new T.Matrix4() },
+  rippleScale: { value: 1 },
   level: { value: 0 },
   reflected: { value: false },
 }
@@ -49,20 +51,20 @@ waves.onBeforeCompile = (shader) => {
   const varyings = 'varying vec4 waterClip, banks; varying vec3 lakePos;\n'
   shader.vertexShader =
     varyings +
-    'attribute vec4 bank;\n' +
+    'uniform mat4 lakeProjection; uniform float rippleScale; attribute vec4 bank;\n' +
     shader.vertexShader.replace(
       '#include <project_vertex>',
       `
     #include <project_vertex>
     banks=bank;
     lakePos=position;
-    waterClip=gl_Position;`,
+    waterClip=rippleScale<1. ? lakeProjection*vec4(position,1.) : gl_Position;`,
     )
   shader.fragmentShader =
     varyings +
     `
     uniform sampler2D lakeImage;
-    uniform float level,parkTime,lamps,shower;
+    uniform float level,parkTime,lamps,shower,rippleScale;
     ${rippleShader}
     uniform bool reflected;
     uniform vec3 horizon,zenith,sunTint,sunVector;
@@ -91,8 +93,7 @@ waves.onBeforeCompile = (shader) => {
     vec3 eye=(isOrthographic?vec3(0.,0.,1.):normalize(vViewPosition))*mat3(viewMatrix);
     vec2 lookup=waterClip.xy/waterClip.w*vec2(.5,-.5)+.5;
     float rings=shower>0. && coverHeight(uv)<lakePos.y+.08 ? impacts(p*1.21,t)*shower:0.;
-    lookup.y+=rings*.008;
-    lookup+=vec2(wind*.0017,rip*.0039)+(grain-.5)*vec2(.0019,.0045);
+    lookup+=rippleScale*(vec2(wind*.0017,rip*.0039+rings*.008)+(grain-.5)*vec2(.0019,.0045));
     vec3 sky=mix(horizon,zenith,.68);
     vec3 mirror=sky;
     if(reflected&&abs(lakePos.y-level)<.015)mirror=texture2D(lakeImage,clamp(lookup,.002,.998)).rgb;
@@ -124,11 +125,19 @@ export class Reflections {
     this.sky = new T.Color()
     this.corner = new T.Vector4()
     this.bounds = new T.Box3()
+    this.capture = new T.Matrix4()
+    this.guard = new T.Matrix4()
+    this.from = new T.Matrix4()
+    this.lens = new T.Matrix4()
+    this.hide = []
+    this.trees = []
+    this.counts = []
   }
   // Two widely separated ponds can share a single mesh, so its bounding
   // sphere is a poor test for whether water is actually on screen.
-  visibleArea(lake, camera) {
+  visibleArea(lake, camera, guard) {
     this.mirror.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    if (guard) this.mirror.premultiply(guard)
     this.frustum.setFromProjectionMatrix(this.mirror)
     this.bounds.makeEmpty()
     for (const patch of lake.userData.patches) {
@@ -151,7 +160,7 @@ export class Reflections {
   }
   crop(eye) {
     const { min, max } = this.bounds
-    const { width, height, viewport } = this.target
+    const { width, height, viewport, scissor } = this.target
     // Reflect only the water's screen rectangle, with room for ripple
     // distortion. Keep the texture dimensions stable as the camera turns.
     const x = Math.max(0, Math.floor(width * (0.48 + min.x / 2)))
@@ -160,48 +169,112 @@ export class Reflections {
     const h = Math.min(height, Math.ceil(height * (0.52 - min.y / 2))) - y
     if (w < 1 || h < 1) return false
     viewport.set(x, y, w, h)
+    scissor.copy(viewport)
+    this.target.scissorTest = true
     this.mirror.makeScale(width / w, height / h, 1)
     this.mirror.setPosition((width - 2 * x - w) / w, (height - 2 * y - h) / h, 0)
     eye.projectionMatrix.premultiply(this.mirror)
     eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert()
     return true
   }
+  // A fixed-direction isometric pan and a turn about a fixed eye preserve
+  // the reflected rays. Project the actual water surface into the captured
+  // image on every frame, even between updates of the moving rides.
+  covers(camera, padded) {
+    if (this.eye.type !== camera.type) return false
+    if (this.lens.equals(camera.projectionMatrix) && this.from.equals(camera.matrixWorld)) return true
+    if (!padded) return false
+    // Allow small zoom steps. A larger one would stretch the captured texels.
+    for (let i = 0; i <= 5; i += 5)
+      if (camera.projectionMatrix.elements[i] > this.lens.elements[i] * 1.05) return false
+    const a = this.from.elements,
+      b = camera.matrixWorld.elements
+    if (camera.isOrthographicCamera) {
+      for (let i = 8; i <= 10; i++) if (Math.abs(a[i] - b[i]) > 1e-7) return false
+      // Panning along the viewing direction also changes distance fog.
+      const depth = a[8] * (b[12] - a[12]) + a[9] * (b[13] - a[13]) + a[10] * (b[14] - a[14])
+      if (Math.abs(depth) > 0.65) return false
+    } else if (a[12] !== b[12] || a[13] !== b[13] || a[14] !== b[14]) return false
+    // Clip-space mapping is independent of depth for these two motions.
+    // Leave extra room for the wave displacement at the edges.
+    this.mirror
+      .multiplyMatrices(this.capture, camera.matrixWorld)
+      .multiply(camera.projectionMatrixInverse)
+    for (let i = 0; i < 4; i++) {
+      const p = this.corner.set(i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1).applyMatrix4(this.mirror)
+      if (Math.max(Math.abs(p.x), Math.abs(p.y)) > 0.967 * p.w) return false
+    }
+    return true
+  }
   update(view, redraw) {
     const { lake, camera, renderer, scene, s } = view
     lakeUniforms.reflected.value = false
-    if (!lake?.visible || !view.reflections || view.lowPower) return
+    if (!lake?.visible || !view.reflections || view.lowPower) {
+      this.lake = null
+      return
+    }
     const y = lake.userData.level
-    if (camera.position.y <= y + 0.03 || !this.visibleArea(lake, camera)) return
+    if (camera.position.y <= y + 0.03) return
+    const padded = !view.supersample && view.budget?.mode !== 'full'
+    if (
+      !redraw &&
+      !view.supersample &&
+      this.lake === lake &&
+      this.padded === padded &&
+      this.lighting === view.lighting &&
+      Math.abs(this.lastTime - s.time) < 1 / 24 &&
+      this.covers(camera, padded)
+    ) {
+      lakeUniforms.reflected.value = true
+      return
+    }
+    if (!this.visibleArea(lake, camera)) return
+    // Overscan in Auto only. Keep the original texel density by enlarging
+    // the target along with the frustum, including the ripple margin.
+    const scale = padded ? 1.16 : 1
+    this.guard.makeScale(1 / scale, 1 / scale, 1)
+    if (padded) this.visibleArea(lake, camera, this.guard)
+    this.capture.copy(this.mirror)
     lakeUniforms.reflected.value = true
-    if (!redraw && !view.supersample && Math.abs(this.lastTime - s.time) < 1 / 24) return
-    this.lastTime = s.time
     if (this.eye?.type !== camera.type) this.eye = camera.clone()
     const eye = this.eye.copy(camera)
+    eye.projectionMatrix.premultiply(this.guard)
     eye.matrixAutoUpdate = false
     eye.matrix
       .multiplyMatrices(this.mirror.copy(this.flip).setPosition(0, y * 2, 0), camera.matrixWorld)
       .multiply(this.flip)
     eye.updateMatrixWorld(true)
     renderer.getDrawingBufferSize(this.size)
-    const ratio = Math.min(0.56, 640 / this.size.x)
+    const ratio = scale * Math.min(0.56, 640 / this.size.x)
     this.target.setSize(
       Math.max(1, Math.round(this.size.x * ratio)),
       Math.max(1, Math.round(this.size.y * ratio)),
     )
     if (!this.crop(eye)) {
       lakeUniforms.reflected.value = false
+      this.lake = null
       return
     }
+    this.lake = lake
+    this.lastTime = s.time
+    this.lighting = view.lighting
+    this.padded = padded
+    this.from.copy(camera.matrixWorld)
+    this.lens.copy(camera.projectionMatrix)
     lakeUniforms.lakeImage.value = this.target.texture
+    lakeUniforms.lakeProjection.value = this.capture
+    lakeUniforms.rippleScale.value = 1 / scale
     lakeUniforms.level.value = y
     const old = scene.background,
       needs = renderer.shadowMap.needsUpdate
     scene.background = this.sky.copy(atmosphere.zenith.value).lerp(atmosphere.horizon.value, 0.23)
     // Only reflect the park, excluding tool overlays and the sky dome.
-    const hide = [...scene.children, ...view.world.children].filter(
-      (m) =>
-        m.visible &&
-        (m === lake ||
+    const { hide, trees, counts } = this
+    for (const parent of [scene, view.world]) {
+      for (const m of parent.children) {
+        if (!m.visible) continue
+        if (
+          m === lake ||
           m.userData.noMirror ||
           m === view.grid ||
           m === view.ghost ||
@@ -209,15 +282,17 @@ export class Reflections {
           m === view.peaks ||
           m === view.clouds ||
           m === view.site ||
-          m === view.guide),
-    )
-    const counts = []
-    for (const m of view.world.children)
-      if (m.userData.forest) {
-        counts.push([m, m.count])
-        m.count = m.userData.reflectedCount
+          m === view.guide
+        ) {
+          hide.push(m)
+          m.visible = false
+        } else if (m.userData.forest) {
+          trees.push(m)
+          counts.push(m.count)
+          m.count = m.userData.reflectedCount
+        }
       }
-    for (const m of hide) m.visible = false
+    }
     atmosphere.mirrorHeight.value = y - 0.015
     renderer.shadowMap.needsUpdate = false
     renderer.setRenderTarget(this.target)
@@ -227,8 +302,9 @@ export class Reflections {
       renderer.setRenderTarget(null)
       renderer.shadowMap.needsUpdate = needs
       atmosphere.mirrorHeight.value = -100
-      for (const [m, count] of counts) m.count = count
+      for (let i = 0; i < trees.length; i++) trees[i].count = counts[i]
       for (const m of hide) m.visible = true
+      hide.length = trees.length = counts.length = 0
       scene.background = old
     }
   }

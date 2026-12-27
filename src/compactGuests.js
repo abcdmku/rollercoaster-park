@@ -23,7 +23,7 @@ function costume({ c, skin, hair, style, cap, pack, glasses }) {
     dye(c),
     dye(skin),
     dye(hair, !cap && striped),
-    dye(style === 2 ? 0x95324f : style === 3 ? 0x544567 : 0x29375a),
+    dye(style === 2 ? 0x95324f : style === 3 ? 0x544567 : 0x29375a, style === 2),
     dye(cap ? c : hair, cap),
     dye(white, striped),
     dye(0xb96029, pack),
@@ -82,44 +82,60 @@ function crowdMaterial(looks) {
   return material
 }
 
-export function compactGuests(k, looks, slots) {
+export function compactGuests(k, looks, slots, distant = false) {
   const parts = []
   function mark(dye, joint = 0) {
     while (parts.length < 2 * k.vertices) parts.push(dye, joint)
   }
-  // Hexagonal cross-sections keep the same shoulders, jaw and flat front
-  // as the close-up model. Join adjacent rings without any interior faces.
-  function ring(y, w, d) {
-    return [-0.5, 0.5, 1, 0.5, -0.5, -1].map((u, i) => V(u * w, y, [d, d, 0, -d, -d, 0][i]))
+  // A shoulder and belt are only a few pixels deep. Keep both of their
+  // ends flat and spend the extra corners on the silhouette of the head.
+  function section(y, w, d) {
+    return [V(-w, y, d), V(w, y, d), V(w, y, -d), V(-w, y, -d)]
+  }
+  function head(y, w, d) {
+    if (distant) return section(y, w * 0.84, d * 0.88)
+    return [V(-w / 2, y, d), V(w / 2, y, d), V(w, y, 0), V(w / 2, y, -d), V(-w / 2, y, -d), V(-w, y, 0)]
   }
   function join(a, b, front, back = front) {
     for (let i = 0; i < a.length; i++) {
       const j = (i + 1) % a.length
       k.face(white, a[i], a[j], b[j], b[i])
-      mark(i >= 2 && i <= 4 ? back : front)
+      mark(i >= 2 && i <= a.length - 2 ? back : front)
     }
   }
-  const waist = ring(0.225, 0.11, 0.082)
-  const shoulders = ring(0.365, 0.157, 0.09)
-  const neck = ring(0.418, 0.069, 0.058)
-  const jaw = ring(0.499, 0.137, 0.121)
-  const brim = ring(0.613, 0.14, 0.122)
-  const crown = ring(0.684, 0.113, 0.1)
-  join(ring(0.158, 0.096, 0.074), waist, belt)
+  const waist = section(distant ? 0.204 : 0.225, 0.096, 0.074)
+  const shoulders = section(0.364, 0.151, 0.069)
+  const collar = section(0.42, 0.058, 0.054)
+  const jaw = head(0.484, 0.128, 0.119)
+  const brim = head(0.613, 0.14, 0.122)
+  const crown = head(distant ? 0.699 : 0.684, 0.113, 0.1)
+  if (!distant) join(section(0.158, 0.09, 0.068), waist, belt)
   join(waist, shoulders, shirt)
-  join(shoulders, neck, shirt)
-  join(neck, jaw, skin)
+  join(shoulders, collar, shirt)
+  if (!distant) {
+    // Split both sides along the same straight edge to match the six-sided jaw.
+    collar.splice(2, 0, V(0.058, 0.42, 0))
+    collar.push(V(-0.058, 0.42, 0))
+  }
+  join(collar, jaw, skin)
   join(jaw, brim, skin, hair)
   join(brim, crown, hat)
-  for (let i = 0; i < 6; i++) k.face(white, crown[i], crown[(i + 1) % 6], V(0, 0.711, 0))
+  if (distant) k.face(white, ...crown)
+  else for (let i = 0; i < 6; i++) k.face(white, crown[i], crown[(i + 1) % 6], V(0, 0.711, 0))
   mark(hat)
   function patch(x, y, z, w, h, dye) {
     k.face(0x291b28, V(x - w, y - h, z), V(x + w, y - h, z), V(x + w, y + h, z), V(x - w, y + h, z))
     mark(dye)
   }
-  for (const x of [-0.044, 0.044]) patch(x, 0.55, 0.123, 0.013, 0.021, 0)
-  patch(0, 0.55, 0.126, 0.083, 0.026, -specs)
-  for (const y of [0.285, 0.343]) patch(0, y, 0.091, 0.07, 0.01, -stripe)
+  if (distant) {
+    patch(0, 0.318, 0.074, 0.098, 0.023, -stripe)
+  } else {
+    for (const x of [-0.044, 0.044]) patch(x, 0.55, 0.123, 0.013, 0.021, 0)
+    patch(0, 0.491, 0.122, 0.028, 0.007, 0)
+    patch(0, 0.55, 0.126, 0.083, 0.026, -specs)
+    for (const y of [0.285, 0.343]) patch(0, y, 0.075, 0.115, 0.011, -stripe)
+    patch(0, 0.282, 0.076, 0.068, 0.058, -belt)
+  }
   // The visor is two-sided even when seen from underneath on a ride.
   const visor = [V(-0.11, 0.62, 0.07), V(-0.11, 0.62, 0.207), V(0.11, 0.62, 0.207), V(0.11, 0.62, 0.07)]
   k.face(white, ...visor)
@@ -131,11 +147,11 @@ export function compactGuests(k, looks, slots) {
     for (let i = 0; i < 4; i++) k.face(white, corners[i], corners[(i + 1) % 4], V(0, y, -0.212))
     mark(dye)
   }
-  back(0.546, 0.066, 0.115, -0.082, -hair)
+  back(0.546, 0.066, 0.115, -0.054, -hair)
   back(0.31, 0.085, 0.09, -0.052, -pack)
   // At map scale a hand is 2-4 pixels wide. A triangular cross section
   // needs only six vertices, even with a solid end and a separate boot.
-  function limb(x, top, bottom, front, rear, width, color) {
+  function limb(x, top, bottom, front, rear, width, color, open = false) {
     const section = (y) => [V(x - width, y, front), V(x + width, y, front), V(x, y, rear)]
     const a = section(bottom),
       b = section(top)
@@ -143,14 +159,20 @@ export function compactGuests(k, looks, slots) {
       const j = (i + 1) % 3
       k.face(color, a[i], a[j], b[j], b[i])
     }
-    k.face(color, b[0], b[1], b[2])
-    k.face(color, a[0], a[2], a[1])
+    if (!open) {
+      k.face(color, b[0], b[1], b[2])
+      k.face(color, a[0], a[2], a[1])
+    }
   }
   for (const side of [-1, 1]) {
-    limb(side * 0.05, 0.194, 0.057, 0.039, -0.06, 0.041, 0x343656)
-    limb(side * 0.05, 0.074, 0, 0.072, -0.064, 0.048, 0x3b2530)
+    if (distant) {
+      limb(side * 0.05, 0.224, 0, 0.052, -0.065, 0.046, 0x343656)
+    } else {
+      limb(side * 0.05, 0.194, 0.057, 0.039, -0.06, 0.041, 0x343656, true)
+      limb(side * 0.05, 0.074, 0, 0.072, -0.064, 0.048, 0x502d31)
+    }
     mark(0, side)
-    limb(side * 0.126, 0.369, 0.179, 0.051, -0.04, 0.039, white)
+    limb(side * 0.126, 0.328, 0.179, 0.051, -0.04, 0.037, white)
     mark(skin, side * 2)
   }
   const mesh = k.mesh(crowdMaterial(looks))
