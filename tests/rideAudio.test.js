@@ -78,10 +78,11 @@ test('steel trains transition from chain to wind, boost, brake and hold with no 
   const lift = c.coaster.rate
   for(let i=0;i<5;i++)advance('rail',-.6,6.8)
   assert(!c.chain.level && c.rush.level>0 && c.coaster.rate>lift)
-  assert.deepEqual(events.map(([name])=>name),['cheer'])
+  assert.deepEqual(events.map(([name])=>name),['swoop','plunge'])
   advance('boost',0,11)
   advance('boost',0,11)
   assert.equal(events.filter(([name])=>name==='hiss').length,1)
+  assert.equal(events.filter(([name])=>name==='cheer').length,1)
   for(let i=0;i<6;i++)advance('block',0,1.45)
   assert.equal(events.filter(([name])=>name==='brakes').length,1)
   b.held=true
@@ -94,6 +95,49 @@ test('steel trains transition from chain to wind, boost, brake and hold with no 
   assert.equal(events.length,0)
   mix.update(view,false,false)
   assert(Object.values(c).every((v)=>!v.level))
+})
+
+test('a speeding train sweeps across the listener once in its direction of travel', () => {
+  for (const direction of [-1, 1]) {
+    const { view, r, advance, events } = train()
+    view.riding = null
+    let x = -6 * direction
+    r.train[0].getWorldPosition = (p) => p.set(x, 1, 1)
+    for (let n = 0; n < 40; n++) {
+      advance('rail', 0, 6)
+      x += direction * 0.3
+    }
+    assert.deepEqual(events.map(([id]) => id), ['flyby'])
+    const [, gain, , center, sweep] = events[0]
+    assert(gain > 0.8 && Math.abs(center) < 0.01)
+    assert.equal(Math.sign(sweep), direction)
+  }
+})
+
+test('camera motion, slow cars and riding the train itself do not trigger pass-bys', () => {
+  const { view, r, advance, events, b } = train()
+  let x = 0
+  r.train[0].getWorldPosition = (p) => p.set(x, 1, 0)
+  view.riding = null
+  for (let i = -6; i <= 6; i++) {
+    view.camera.position.x = i
+    advance('rail', 0, 7)
+  }
+  for (const riding of [null, b.id]) {
+    view.riding = riding
+    for (x = 0; x < 10; x += 0.25) advance('rail', 0, riding ? 7 : 2)
+  }
+  assert.deepEqual(events, [])
+})
+
+test('loop entries trigger a single scream and air rush, with only air during testing', () => {
+  for (const testing of [true, false]) {
+    const { b, advance, events } = train()
+    b.testing = testing
+    advance('rail', 0, 8)
+    for (const slope of [0.1, 0.9, 0, -0.9, 0]) advance('loop', slope, 8)
+    assert.deepEqual(events.map(([id]) => id), testing ? ['swoop'] : ['swoop', 'plunge'])
+  }
 })
 
 test('timber joints, railway chuffs, departure whistle and splashdown are distinct', () => {

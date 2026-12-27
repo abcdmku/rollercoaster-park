@@ -49,6 +49,30 @@ test('Cloud Hopper winds up, holds, accelerates and vents its brake once per dro
   for (const before of [undefined, 0, 9, 10]) assert.deepEqual(sample('drop', 9, before).cues, [])
 })
 
+test('tower riders react at release before the rush of falling air, even on a later cycle', () => {
+  for (const cycle of [0, 11, 22]) {
+    assert.deepEqual(sample('drop', cycle + 8, cycle + 7.92).cues.map(c => c.id), ['plunge'])
+    assert.deepEqual(sample('drop', cycle + 8.6, cycle + 8.3).cues.map(c => c.id), ['swoop'])
+    assert.deepEqual(sample('drop', cycle + 8.6).cues, [])
+  }
+  const cues = []
+  flatAudio({type: 'drop', elapsed: 8.6, testing: true}, 7.98, 1, 0, () => {}, id => cues.push(id))
+  assert.deepEqual(cues, ['swoop'])
+})
+
+test('pendulum rides alternate pass directions and leave room between rider reactions', () => {
+  for (const type of ['ship', 'orbit']) {
+    const events = []
+    for (let i = 1; i <= 100; i++) {
+      flatAudio({ type, elapsed: i / 20 }, (i - 1) / 20, 1, 0, () => {}, (...args) => events.push(args))
+    }
+    const passes = events.filter(([id]) => id === 'swoop')
+    assert.equal(passes.length, 2)
+    assert(passes[0][4] < 0 && passes[1][4] > 0)
+    assert.equal(events.filter(([id]) => id === (type === 'ship' ? 'cheer' : 'plunge')).length, 1)
+  }
+})
+
 test('pendulum wind peaks at the bottom and only Pirate Ship creaks at reversals', () => {
   for (const [type, peak] of [
     ['ship', Math.PI / 2 / 1.27],

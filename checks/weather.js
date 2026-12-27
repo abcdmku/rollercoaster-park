@@ -44,7 +44,7 @@ try {
   assert.equal(await page.locator('.brand').textContent(), gameName)
   assert.equal(await page.locator('.brand img').count(), 0)
   assert.ok(await page.locator('#name').evaluate((name) => name.scrollWidth <= name.clientWidth))
-  await page.waitForFunction(() => audioCheck.decoded === 24)
+  await page.waitForFunction(() => audioCheck.decoded === 27)
   assert.equal(await page.evaluate(() => audioCheck.sources.length), 0, 'silent until first gesture')
   await page.keyboard.press('Control+s')
   await page.waitForFunction(() => audioCheck.sources.filter((s) => s.loop && s.buffer.duration < 30).length === 10)
@@ -52,6 +52,17 @@ try {
     audioCheck.sources.some((s) => s.loop && !s.done && Math.abs(s.buffer.duration - seconds) < 0.1),
     seconds)
   await playing(48)
+  // The starter park runs several rides within earshot of the overview.
+  // Check actual one-shot playback and the pause fade, not just decoding.
+  await page.evaluate(() => {
+    audioCheck.activeRideEffects = () => audioCheck.sources.filter((source) =>
+      !source.loop && !source.done && [1.1, 1.8, 2.8].some((duration) =>
+        Math.abs(source.buffer.duration - duration) < 0.01))
+  })
+  await page.waitForFunction(() => audioCheck.activeRideEffects().length > 0)
+  await act('speed:0')
+  await page.waitForFunction(() => !audioCheck.activeRideEffects().length, null, { timeout: 1500 })
+  await act('speed:1')
   await act('menu')
   await act('music')
   await page.waitForFunction(() => !audioCheck.sources.some((s) => s.loop && !s.done && s.buffer.duration > 30))
@@ -92,9 +103,9 @@ try {
   assert.equal(await page.locator('[data-act=sound]').innerText(), 'Sound off')
   assert.equal(await page.evaluate(() => audioCheck.decoded), 0)
   await act('sound')
-  await page.waitForFunction(() => audioCheck.decoded >= 24)
+  await page.waitForFunction(() => audioCheck.decoded >= 27)
   assert.deepEqual(errors, [])
-  console.log('Rainy walk, 24 effects, three ride songs, live switching and persistent mute OK')
+  console.log('Rainy walk, 27 effects, three ride songs, live switching and persistent mute OK')
 } finally {
   await browser.close()
 }

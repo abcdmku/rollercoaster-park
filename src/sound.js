@@ -7,9 +7,11 @@ import { goods } from './park.js'
 // recordings in a data block, outside the JavaScript that runs on startup.
 const files = import.meta.glob('./audio/*.mp3', { eager: true, query: '?no-inline', import: 'default' })
 const embedded = document.getElementById('park-audio')
-const clips = embedded ? JSON.parse(embedded.textContent) : Object.fromEntries(
-  Object.entries(files).map(([path,url]) => [path.split('/').pop().split('.')[0], url]),
-)
+const clips = embedded
+  ? JSON.parse(embedded.textContent)
+  : Object.fromEntries(
+      Object.entries(files).map(([path, url]) => [path.split('/').pop().split('.')[0], url]),
+    )
 const loops = ['birds', 'crowd', 'rain', ...mechanicalLoops]
 const songs = musicChoices.slice(1).map(([id]) => id)
 const clip = (n) => Math.max(-1, Math.min(1, n))
@@ -18,7 +20,16 @@ const musicStorage = gameId + '-ride-music'
 // Lift ride machinery above the crowd and birdsong.
 const rideGain = 1.3
 const musicGain = 1.7
-const cooldown = { cheer: 7, flume: 1.5, whistle: 4, brakes: 1.1, hiss: 0.8, creak: 1.2 }
+const cooldown = {
+  riders: 3.25,
+  flyby: 1.45,
+  swoop: 0.78,
+  flume: 1.5,
+  whistle: 4,
+  brakes: 1.1,
+  hiss: 0.8,
+  creak: 1.2,
+}
 
 export function buildSound(type) {
   if (type === 'remove') return 'remove'
@@ -40,6 +51,10 @@ export class ParkSound {
     this.buffers = {}
     this.beds = {}
     this.last = {}
+    this.levels = {}
+    this.accents = new Set()
+    this.screams = 0
+    this.duckUntil = -1
     this.lastMix = -1
     this.distance = 0
     this.clock = null
@@ -166,16 +181,48 @@ export class ParkSound {
     src.start(t)
     src.stop(t + decay)
   }
-  play(id, gain = 0.48, rate = 1, pan = 0) {
-    if (!this.ctx || !this.enabled || this.now - (this.last[id] ?? -20) < (cooldown[id] ?? 0.055))
+  play(id, gain = 0.48, rate = 1, pan = 0, sweep = 0) {
+    if (!this.ctx || !this.enabled) return
+    const t = this.now
+    const key = id === 'cheer' || id === 'plunge' ? 'riders' : id
+    const accent = key === 'riders' || id === 'flyby' || id === 'swoop'
+    // A distant ride shouldn't mask a close pass or a drop in our own car.
+    if (
+      t - (this.last[key] ?? -20) < (cooldown[key] ?? 0.055) &&
+      !(accent && gain > this.levels[key] * 1.65)
+    )
       return
-    this.last[id] = this.now
+    // Two hills in quick succession should sound like different groups.
+    if (id === 'plunge' && t - this.last.plunge < 5 && this.buffers.cheer) id = 'cheer'
+    if (id === 'plunge') this.last.plunge = t
+    this.last[key] = t
+    this.levels[key] = gain
     if (id === 'click') return this.tick(1050, 0.047, 0.085, 'triangle')
     if (id === 'error') return this.tick(160, 0.19, 0.075, 'square')
     if (id === 'notice') return this.tick(1550, 0.32, 0.084)
     if (id === 'turnstile') return this.tick(430, 0.102, 0.09, 'square')
     if (id === 'foot' || id === 'splash') this.tick(124 * rate, 0.109, 0.065)
-    if (this.buffers[id]) this.voice(this.buffers[id], gain, rate, pan)
+    if (!this.buffers[id]) return
+    const voice = this.voice(this.buffers[id], gain, rate, pan - sweep)
+    if (!accent) return
+    this.accents.add(voice)
+    voice.src.onended = () => this.accents.delete(voice)
+    // The group trails off into a single, very recognizable yell. Keep that
+    // tail occasional and let shorter reactions give way to the wheel noise.
+    if (id === 'plunge') {
+      const fade = [1.22, 1.67, 0.88, 2.15][this.screams++ % 4]
+      voice.gain.setTargetAtTime(0, t + fade / rate, 0.23 / rate)
+    }
+    if (gain > 0.38) this.duckUntil = Math.max(this.duckUntil, t + (key === 'riders' ? 1.85 : 0.74))
+    if (sweep)
+      voice.pan
+        .setValueAtTime(clip(pan - sweep), t)
+        .linearRampToValueAtTime(clip(pan + sweep), t + (id === 'flyby' ? 1.35 : 0.72) / rate)
+    if (id === 'flyby') {
+      voice.src.playbackRate
+        .setValueAtTime(rate * 1.07, t + 0.42 / rate)
+        .linearRampToValueAtTime(rate * 0.87, t + 0.97 / rate)
+    }
   }
   bed(name, level, pan = 0, rate = 1) {
     const b = this.beds[name]
@@ -190,7 +237,7 @@ export class ParkSound {
     // starting a source, and retire the old source after a short crossfade.
     if (id !== 'off' && level > 0.004 && !this.buffers[id] && !this.requested.has(id)) {
       this.requested.add(id)
-      this.decodeOne(this.ctx, id).then(([,buf]) => {
+      this.decodeOne(this.ctx, id).then(([, buf]) => {
         if (buf) this.buffers[id] = buf
       })
     }
@@ -225,11 +272,21 @@ export class ParkSound {
     this.bed('crowd', people * (riding ? 0.17 : ground ? 0.41 : 0.24) * outside * running)
     const mix = this.mix
     mix.update(view, running, this.musicEnabled)
+    if (!running && this.accents.size) {
+      for (const voice of this.accents) {
+        voice.gain.cancelScheduledValues(this.now)
+        voice.gain.setTargetAtTime(0, this.now, 0.018)
+        voice.src.stop(this.now + 0.1)
+      }
+      this.accents.clear()
+      this.duckUntil = -1
+    }
+    const duck = this.now < this.duckUntil
     for (const id of mechanicalLoops) {
       const channel = mix.channels[id]
-      this.bed(id, channel.level * rideGain, channel.pan, channel.rate)
+      this.bed(id, channel.level * rideGain * (duck ? 0.81 : 1), channel.pan, channel.rate)
     }
-    this.music(mix.track, mix.level * musicGain, mix.pan)
+    this.music(mix.track, mix.level * musicGain * (duck ? 0.56 : 1), mix.pan)
     if (walk && !riding && !view.approach) {
       if (this.foot) {
         const step = Math.hypot(walk.x - this.foot.x, walk.z - this.foot.z)

@@ -10,11 +10,11 @@ The starting park has seven operating rides. Select the red Firebolt track and c
 
 ## Sound and weather
 
-Click in the park or press a key to start audio. Open the red flag menu and click **Sound** to mute or restore it. The game remembers your choice. The 24 effects generated with Sound include birds, rain, ride machinery, crowds, building tools and footsteps. Interface clicks and alerts are synthesized in the browser.
+Click in the park or press a key to start audio. Open the red flag menu and click **Sound** to mute or restore it. The game remembers your choice. The 27 effects generated with Sound include birds, rain, ride machinery, crowds, building tools and footsteps. Interface clicks and alerts are synthesized in the browser.
 
 The carousel, Pirate Ship and Teacups each play their own original tune, also generated with Sound. Open any ride's **Operations** tab to choose a tune or turn it off. The nearest ride with music leads the mix, so tunes don't pile up. **Red flag → Ride music** mutes the tunes on your computer and leaves the ride effects on.
 
-Listen for the chain on a coaster's lift hill, wind on the drops, and brakes as a train pulls in. Timber coasters clatter, trains chuff and whistle, and flumes splash down. Flat rides have their own motor sounds, and Cloud Hopper goes quiet at the top before it falls.
+Stand beside the track to hear the wheels roar past in stereo. From the front seat, listen for the lift chain, the wind and riders screaming on the plunge, then the brakes as the train pulls in. Timber coasters clatter, trains chuff and whistle, and flumes splash down. Pirate Ship and Star Pendulum whoosh through the bottom of each swing. Cloud Hopper goes quiet at the top before the riders scream on the way down. Ride music dips briefly to let nearby sounds through.
 
 Watch the paths and water as rain sets in. Drops stop at roofs, the pavement shines and you hear splashes when you walk. Guests and friends stay visible until they are close enough to block your view.
 

@@ -38,23 +38,38 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
   const section = railSection(r, i)
   const slope = r.frames[i].t.y
   const speeds = r.profile.speeds
-  const speed = speeds[Math.min(speeds.length - 1, Math.floor((train.progress || 0) * speeds.length))] * pace(r.b)
+  const speed =
+    speeds[Math.min(speeds.length - 1, Math.floor((train.progress || 0) * speeds.length))] * pace(r.b)
   const fast = clamp((speed - 1.5) / 5.5)
   const lift = section === 'chain'
   const brake = section === 'block' || section === 'brake'
   const dropping = slope < -0.35
+  const loop = section === 'loop'
   const departing = last.moving === false && moving
   const stopping = last.moving && !moving
   if (gain > 0.065) {
-    if (family === 'railway' && departing && !last.held)
-      play('whistle', gain * 0.46, 1, pan)
+    if (family === 'railway' && departing && !last.held) play('whistle', gain * 0.46, 1, pan)
     if (family !== 'flume' && (stopping || (moving && brake && last.moving && !last.brake))) {
       play('brakes', gain * 0.76, family === 'railway' ? 0.82 : 1, pan)
       play('hiss', gain * (stopping ? 0.32 : 0.18), 0.97, pan)
     }
     if (moving && last.moving && family !== 'railway') {
-      if (section === 'boost' && !last.boost) play('hiss', 0.42 * gain, 1.4, pan)
-      if (dropping && !last.dropping && gain > 0.24) play('cheer', gain * 0.53, 1, pan)
+      const launch = section === 'boost' && !last.boost
+      const dive = dropping && !last.dropping && !loop
+      if (launch) play('hiss', 0.53 * gain, 1.4, pan)
+      if (launch || dive || (loop && !last.loop)) {
+        play('swoop', gain * (0.83 + fast * 0.25), 0.86 + fast * 0.31, pan)
+        if (!r.b.testing && gain > 0.18) {
+          last.reactions = (last.reactions || 0) + 1
+          const scream = loop || (dive && r.b.type !== 'junior' && last.reactions % 3 !== 2)
+          play(
+            scream ? 'plunge' : 'cheer',
+            gain * (scream ? 1.12 : 0.87),
+            0.93 + (last.reactions % 4) * 0.045,
+            pan,
+          )
+        }
+      }
       if (family === 'flume' && last.dropping && !dropping) {
         play('flume', gain * 0.8, 1, pan)
         play('hiss', gain * 0.41, 0.75, pan)
@@ -65,6 +80,7 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
   last.held = train.held
   last.brake = brake
   last.dropping = dropping
+  last.loop = loop
   last.boost = section === 'boost'
   if (!moving) return
   if (lift) emit('chain', gain * 0.66, pan, 0.87 + 0.22 * pace(r.b))
@@ -74,7 +90,7 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
     return
   }
   const wind = lift || brake ? 0 : clamp(fast * 0.76 - slope * 0.46)
-  if (wind) emit('rush', gain * 0.51 * wind, pan, 0.7 + wind * 0.64)
+  if (wind) emit('rush', gain * 0.63 * wind, pan, 0.7 + wind * 0.64)
   if (family === 'flume') {
     emit('fountain', gain * (lift ? 0.16 : 0.58 + wind * 0.28), pan, 0.81 + wind * 0.48)
     return
@@ -82,6 +98,34 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
   const wheels = gain * (lift ? 0.22 : 0.33 + 0.41 * fast)
   const rate = lift ? 0.64 : 0.62 + fast * 0.72 - slope * 0.12
   emit(family === 'timber' ? 'timber' : 'coaster', wheels, pan, rate)
+  return speed
+}
+
+// Project the head car's travel towards the listener, independent of camera
+// motion. Arm on approach, then latch until it recedes or starts a new run.
+function passBy(last, p, speed, x, y, z, right, gain, pan, ground, play) {
+  const dx = p.x - last.x,
+    dy = p.y - last.y,
+    dz = p.z - last.z
+  const step = Math.hypot(dx, dy, dz)
+  if (!(step > 0.001 && step < 4)) return
+  const along = ((x - p.x) * dx + (y - p.y) * dy + (z - p.z) * dz) / step
+  const lead = speed * 0.6
+  if (along < -step || along > lead + 1) last.passing = false
+  if (last.passing || along > lead || along < -step) return
+  const miss = Math.sqrt(Math.max(0, (x - p.x) ** 2 + (y - p.y) ** 2 + (z - p.z) ** 2 - along ** 2))
+  const proximity = distanceGain(miss, 1.5, ground ? 8 : 13)
+  if (proximity < 0.1) return
+  last.passing = true
+  const across = (dx * right[0] + dz * right[2]) / step
+  const center = pan + (across * along) / (ground ? 5 : 18)
+  play(
+    'flyby',
+    gain * proximity * 1.19,
+    0.86 + 0.28 * clamp(speed / 9),
+    center,
+    across * proximity * 0.83,
+  )
 }
 
 // One voice per mechanical layer, regardless of the number of attractions.
@@ -113,14 +157,15 @@ export class RideMix {
     const z = ground ? camera.position.z : view.cz
     const y = ground ? camera.position.y : 2
     const right = camera.matrixWorld.elements
-    const pan = (px, pz) => ((px - x) * right[0] + (pz - z) * right[8]) / (ground ? 5 : 18)
+    const pan = (px, pz) => ((px - x) * right[0] + (pz - z) * right[2]) / (ground ? 5 : 18)
     const near = ground ? 2 : 8
     const range = ground ? 18 : 30
     const musicRange = ground ? 22 : 34
     const outside = ground ? y >= -0.05 : !view.cut
     const far = ground ? 1 : 0.8
     const nearby = (outside ? 1 : 0.14) * (riding ? 0.22 : far)
-    let best = 0, selected
+    let best = 0,
+      selected
     for (const b of s.objects) {
       const fountain = b.type === 'fountain'
       if (!fountain && (!goods[b.type].thrill || !(active(b) || b.testing))) continue
@@ -148,7 +193,17 @@ export class RideMix {
       }
       if (!b.running || b.type === 'rocket' || b.type === 'junior' || b.type === 'custom') continue
       const last = this.history.get(b) || {}
-      flatAudio(b, last.tick === this.tick - 1 ? last.elapsed : undefined, gain, balance, this.emit, this.play)
+      const angle = ((b.rot || 0) * Math.PI) / 2
+      const across = aboard ? 0 : Math.cos(angle) * right[0] - Math.sin(angle) * right[2]
+      flatAudio(
+        b,
+        last.tick === this.tick - 1 ? last.elapsed : undefined,
+        gain,
+        balance,
+        this.emit,
+        this.play,
+        across,
+      )
       last.elapsed = b.elapsed || 0
       last.tick = this.tick
       this.history.set(b, last)
@@ -160,15 +215,26 @@ export class RideMix {
       const aboard = r.b.id === riding && r.number === (view.trainIndex || 0)
       const p = r.train[0].getWorldPosition(position)
       const sameSide = outside === (p.y >= -0.05)
-      const gain = aboard ? 1 : distanceGain(Math.hypot(x-p.x,y-p.y,z-p.z), near, range) *
-        (sameSide ? 1 : 0.14) * (riding ? 0.24 : far)
+      const gain = aboard
+        ? 1
+        : distanceGain(Math.hypot(x - p.x, y - p.y, z - p.z), near, range) *
+          (sameSide ? 1 : 0.14) *
+          (riding ? 0.24 : far)
       if (!gain) continue
       let last = this.history.get(r)
       if (last?.tick !== this.tick - 1) {
         last = {}
         this.history.set(r, last)
       }
-      trainAudio(r, state, last, gain, aboard ? 0 : pan(p.x, p.z), this.emit, this.play)
+      const balance = aboard ? 0 : pan(p.x, p.z)
+      const speed = trainAudio(r, state, last, gain, balance, this.emit, this.play)
+      if (speed > 3.3 && !aboard && !last.aboard && gain > 0.2 && last.x !== undefined)
+        passBy(last, p, speed, x, y, z, right, gain, balance, ground, this.play)
+      else last.passing = false
+      last.x = p.x
+      last.y = p.y
+      last.z = p.z
+      last.aboard = aboard
       last.tick = this.tick
     }
   }
