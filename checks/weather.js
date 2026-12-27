@@ -44,7 +44,7 @@ try {
   assert.equal(await page.locator('.brand').textContent(), gameName)
   assert.equal(await page.locator('.brand img').count(), 0)
   assert.ok(await page.locator('#name').evaluate((name) => name.scrollWidth <= name.clientWidth))
-  await page.waitForFunction(() => audioCheck.decoded === 23)
+  await page.waitForFunction(() => audioCheck.decoded === 24)
   assert.equal(await page.evaluate(() => audioCheck.sources.length), 0, 'silent until first gesture')
   await page.keyboard.press('Control+s')
   await page.waitForFunction(() => audioCheck.sources.filter((s) => s.loop && s.buffer.duration < 30).length === 10)
@@ -92,9 +92,9 @@ try {
   assert.equal(await page.locator('[data-act=sound]').innerText(), 'Sound off')
   assert.equal(await page.evaluate(() => audioCheck.decoded), 0)
   await act('sound')
-  await page.waitForFunction(() => audioCheck.decoded >= 23)
+  await page.waitForFunction(() => audioCheck.decoded >= 24)
   assert.deepEqual(errors, [])
-  console.log('Rainy walk, 23 effects, three ride songs, live switching and persistent mute OK')
+  console.log('Rainy walk, 24 effects, three ride songs, live switching and persistent mute OK')
 } finally {
   await browser.close()
 }

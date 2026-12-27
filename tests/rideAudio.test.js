@@ -112,7 +112,7 @@ test('timber joints, railway chuffs, departure whistle and splashdown are distin
   water.advance('rail',-.5,5)
   water.advance('rail',0,2)
   water.advance('rail',0,2)
-  assert.equal(water.events.filter(([id])=>id==='splash').length,1)
+  assert.equal(water.events.filter(([id])=>id==='flume').length,1)
   assert(water.c.fountain.level && !water.c.coaster.level)
 })
 
@@ -130,4 +130,21 @@ test('an off-camera train cannot trigger a false brake as the rider changes seat
   r.b.open=false
   mix.update(view,true,true)
   assert(!c.chain.level)
+})
+
+test('tunes and rides stay audible from the park overview, not only at the gate', () => {
+  const { view, mix, find } = setup()
+  view.walk = null
+  mix.update(view, true, true)
+  assert(mix.level > 0.5, 'music in the opening view')
+  for (const type of ['carousel', 'ship', 'tea']) {
+    const b = find(type)
+    view.cx = b.x
+    view.cz = b.z
+    const fresh = new RideMix(() => {})
+    fresh.update(view, true, true)
+    assert.equal(fresh.track, type, 'the ride in the middle of the view leads')
+    assert(fresh.level >= 0.75)
+    assert(fresh.channels.motor.level > 0.12)
+  }
 })

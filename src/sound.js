@@ -15,7 +15,10 @@ const songs = musicChoices.slice(1).map(([id]) => id)
 const clip = (n) => Math.max(-1, Math.min(1, n))
 const storage = gameId + '-sound'
 const musicStorage = gameId + '-ride-music'
-const cooldown = { cheer: 7, whistle: 4, brakes: 1.1, hiss: 0.8, creak: 1.2 }
+// Lift ride machinery above the crowd and birdsong.
+const rideGain = 1.3
+const musicGain = 1.7
+const cooldown = { cheer: 7, flume: 1.5, whistle: 4, brakes: 1.1, hiss: 0.8, creak: 1.2 }
 
 export function buildSound(type) {
   if (type === 'remove') return 'remove'
@@ -224,9 +227,9 @@ export class ParkSound {
     mix.update(view, running, this.musicEnabled)
     for (const id of mechanicalLoops) {
       const channel = mix.channels[id]
-      this.bed(id, channel.level, channel.pan, channel.rate)
+      this.bed(id, channel.level * rideGain, channel.pan, channel.rate)
     }
-    this.music(mix.track, mix.level, mix.pan)
+    this.music(mix.track, mix.level * musicGain, mix.pan)
     if (walk && !riding && !view.approach) {
       if (this.foot) {
         const step = Math.hypot(walk.x - this.foot.x, walk.z - this.foot.z)

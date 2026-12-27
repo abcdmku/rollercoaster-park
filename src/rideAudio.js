@@ -17,7 +17,9 @@ export function rideMusic(b) {
 
 export const mechanicalLoops = ['motor', 'fountain', 'coaster', 'chain', 'rush', 'timber', 'steam']
 const position = new Vector3()
-const distanceGain = (d, range) => Math.max(0, 1 - d / range) ** 2
+// Full volume close by, then an even fade. Squaring this made everything but
+// the nearest ride inaudible on ordinary speakers.
+const distanceGain = (d, near, range) => clamp((range - d) / (range - near))
 const clamp = (x) => Math.max(0, Math.min(1, x))
 
 // The art for the two fixed layouts has lift teeth on the first 45 and 22
@@ -54,7 +56,7 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
       if (section === 'boost' && !last.boost) play('hiss', 0.42 * gain, 1.4, pan)
       if (dropping && !last.dropping && gain > 0.24) play('cheer', gain * 0.53, 1, pan)
       if (family === 'flume' && last.dropping && !dropping) {
-        play('splash', gain, 0.7, pan)
+        play('flume', gain * 0.8, 1, pan)
         play('hiss', gain * 0.41, 0.75, pan)
       }
     }
@@ -112,9 +114,11 @@ export class RideMix {
     const y = ground ? camera.position.y : 2
     const right = camera.matrixWorld.elements
     const pan = (px, pz) => ((px - x) * right[0] + (pz - z) * right[8]) / (ground ? 5 : 18)
-    const range = ground ? 13 : 28
+    const near = ground ? 2 : 8
+    const range = ground ? 18 : 30
+    const musicRange = ground ? 22 : 34
     const outside = ground ? y >= -0.05 : !view.cut
-    const far = ground ? 1 : 0.55
+    const far = ground ? 1 : 0.8
     const nearby = (outside ? 1 : 0.14) * (riding ? 0.22 : far)
     let best = 0, selected
     for (const b of s.objects) {
@@ -123,7 +127,7 @@ export class RideMix {
       const aboard = b.id === riding
       const d = aboard ? 0 : Math.hypot(b.x - x, b.z - z, height(s, b.x, b.z) + 1 - y)
       if (d >= range) continue
-      const gain = aboard ? 1 : distanceGain(d, range) * nearby
+      const gain = aboard ? 1 : distanceGain(d, near, range) * nearby
       const balance = aboard ? 0 : pan(b.x, b.z)
       if (fountain) {
         this.emit('fountain', gain * 0.58, balance)
@@ -131,8 +135,9 @@ export class RideMix {
       }
       const track = music ? rideMusic(b) : 'off'
       if (track !== 'off') {
-        const level = aboard ? 0.41 : 0.66 * nearby * distanceGain(d, ground ? 14 : 23)
-        const score = level * (b === this.source ? 1.18 : 1)
+        const level = aboard ? 0.8 : nearby * distanceGain(d, near, musicRange)
+        // Neighbours can both be at full volume, so rank them by distance.
+        const score = (aboard ? 2 : nearby * clamp(1 - d / musicRange)) * (b === this.source ? 1.18 : 1)
         if (score > best) {
           best = score
           this.level = level
@@ -155,7 +160,7 @@ export class RideMix {
       const aboard = r.b.id === riding && r.number === (view.trainIndex || 0)
       const p = r.train[0].getWorldPosition(position)
       const sameSide = outside === (p.y >= -0.05)
-      const gain = aboard ? 1 : distanceGain(Math.hypot(x-p.x,y-p.y,z-p.z),range) *
+      const gain = aboard ? 1 : distanceGain(Math.hypot(x-p.x,y-p.y,z-p.z), near, range) *
         (sameSide ? 1 : 0.14) * (riding ? 0.24 : far)
       if (!gain) continue
       let last = this.history.get(r)
