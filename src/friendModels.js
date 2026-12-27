@@ -33,7 +33,7 @@ function namePlate(friend) {
   label.userData.noMirror = true
   return label
 }
-import { avatar, guestOpacity } from './people.js'
+import { avatar, guestOpacity, poseAvatar } from './people.js'
 
 // All parts share the same dither as the local crowd. Most frames reuse
 // the previous buffer, including the fully visible state.
@@ -113,7 +113,7 @@ export class FriendModels {
     const cam = view.camera
     for (const f of view.friends || []) {
       const a = this.models.get(f.id),
-        { root, legs, arms, label } = a
+        { root, label } = a
       const paired = party?.partner && f.pass === party.partner
       const seat = f.pass?.seated && view.rideSeats.occupied.get(f.pass.id)
       root.visible = !!(seat || a.pose)
@@ -156,10 +156,7 @@ export class FriendModels {
           scale * ((walker || view.riding) && view.finish === 'pixel' ? 17 / view.canvas.height : 25 / view.h)
         label.scale.set(h * label.userData.ratio, h, 1)
       }
-      for (let i = 0; i < 2; i++) {
-        legs[i].rotation.x = seat ? -1.43 : i ? -swing : swing
-        arms[i].rotation.x = seat ? -1.04 : -legs[i].rotation.x * 0.74
-      }
+      poseAvatar(a, swing, seat, f.slot, view.s.time)
     }
   }
 }

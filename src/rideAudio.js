@@ -1,8 +1,10 @@
 import { Vector3 } from 'three'
+import { pitch } from './blocks.js'
 import { familyOf } from './families.js'
 import { flatAudio } from './flatAudio.js'
-import { pace } from './operations.js'
+import { pace, patrons } from './operations.js'
 import { active, goods, height } from './park.js'
+import { trackDrops } from './thrill.js'
 
 export const musicChoices = [
   ['off', 'Off'],
@@ -41,9 +43,19 @@ function railSection(r, i) {
   return r.frames[i].id
 }
 
+// The furthest back row with someone in it, or -1 for an empty train. Seated
+// guests and multiplayer visitors are looked up only as a reaction is due.
+function rearRow(s, { b, number }) {
+  let row = -1
+  for (const p of patrons(s))
+    if (p.seated && p.target === b.id && (p.train || 0) === number)
+      row = Math.max(row, Math.floor((p.seatIndex || 0) / 2))
+  return row
+}
+
 // State belongs to the listener. A camera cut, a new train or unpausing
 // should not replay a whistle, a set of brakes or a long-past splash.
-export function trainAudio(r, train, last, gain, pan, emit, play) {
+export function trainAudio(r, train, last, gain, pan, emit, play, s) {
   const family = familyOf(r.b)
   const moving = !!train.running && !train.held
   const i = Math.floor(r.u * (r.frames.length - 1))
@@ -70,19 +82,9 @@ export function trainAudio(r, train, last, gain, pan, emit, play) {
       const launch = section === 'boost' && !last.boost
       const dive = dropping && !last.dropping && !loop
       if (launch) play('hiss', 0.53 * gain, 1.4, pan)
-      if (launch || dive || (loop && !last.loop)) {
+      if (launch || dive || (loop && !last.loop))
         play('swoop', gain * (0.83 + fast * 0.25), 0.86 + fast * 0.31, pan)
-        if (!r.b.testing && gain > 0.18) {
-          last.reactions = (last.reactions || 0) + 1
-          const scream = loop || (dive && r.b.type !== 'junior' && last.reactions % 3 !== 2)
-          play(
-            scream ? 'plunge' : 'cheer',
-            gain * (scream ? 1.12 : 0.87),
-            0.93 + (last.reactions % 4) * 0.045,
-            pan,
-          )
-        }
-      }
+      if (launch && !r.b.testing && rearRow(s, r) >= 0) play('cheer', gain * 0.87, 1, pan)
       if (family === 'flume' && last.dropping && !dropping) {
         play('flume', gain * 0.8, 1, pan)
         play('hiss', gain * 0.41, 0.75, pan)
@@ -141,6 +143,12 @@ function passBy(last, p, speed, x, y, z, right, gain, pan, ground, play) {
   )
 }
 
+// Whether a train moving forward from one track position to another passed `at`.
+const passed = (from, to, at) => {
+  const ahead = (at - from + 1) % 1
+  return ahead > 0 && ahead <= (to - from + 1) % 1
+}
+
 // One voice per mechanical layer, regardless of the number of attractions.
 // Only one melody leads the mix. Keep that ride until a closer one takes over.
 export class RideMix {
@@ -156,6 +164,35 @@ export class RideMix {
       c.rate = rate
     }
     this.tick = 0
+    this.reactions = 0
+  }
+
+  // One scream per drop, as the head car tips over the crest and its riders'
+  // hands go up. On a tall drop the back of the train joins in on its own way
+  // over. Only a crossing counts, so arriving partway down stays quiet.
+  scream(r, s, last, level, pan) {
+    const from = last.u
+    last.u = r.u
+    if (from === undefined || r.b.testing) return
+    const step = ((r.u - from + 1) % 1) * r.length
+    if (!(step > 0 && step < 5)) return
+    if (last.back && passed(from, r.u, last.back.at)) {
+      const { rate, seconds } = last.back
+      last.back = undefined
+      this.play('cheer', level * 0.8, rate, pan, 0, seconds)
+    }
+    for (const { crest, height, seconds } of trackDrops(r)) {
+      if (!passed(from, r.u, crest)) continue
+      const row = rearRow(s, r)
+      if (row < 0) return
+      // Seven pitches share no factor with the drops on a typical circuit, so
+      // each hill sounds different on the next lap.
+      const rate = 0.92 + ((this.reactions++ * 3) % 7) * 0.035
+      const hold = Math.max(0.9, seconds / pace(r.b))
+      this.play('plunge', level * (0.95 + 0.3 * clamp((height - 1.5) / 3)), rate, pan, 0, hold)
+      if (height >= 3 && row >= 2)
+        last.back = { at: (crest + (row * pitch(r.b)) / r.length) % 1, rate: 2.06 - rate, seconds: hold }
+    }
   }
 
   update(view, running, music) {
@@ -228,19 +265,20 @@ export class RideMix {
       const aboard = r.b.id === riding && r.number === (view.trainIndex || 0)
       const p = r.train[0].getWorldPosition(position)
       const sameSide = outside === (p.y >= -0.05)
-      const gain = aboard
-        ? 1
-        : distanceGain(Math.hypot(x - p.x, y - p.y, z - p.z), near, range) *
-          (sameSide ? 1 : 0.14) *
-          (riding ? 0.24 : far)
-      if (!gain) continue
+      const d = aboard ? 0 : Math.hypot(x - p.x, y - p.y, z - p.z)
+      const clear = aboard ? 1 : (sameSide ? 1 : 0.14) * (riding ? 0.24 : 1)
+      const gain = aboard ? 1 : distanceGain(d, near, range) * clear * far
+      // Screams carry across the park, well beyond the sound of the wheels.
+      const voices = distanceGain(d, near, range * 1.5) * clear
+      if (!voices) continue
       let last = this.history.get(r)
       if (last?.tick !== this.tick - 1) {
         last = {}
         this.history.set(r, last)
       }
       const balance = aboard ? 0 : pan(p.x, p.z)
-      const speed = trainAudio(r, state, last, gain, balance, this.emit, this.play)
+      const speed = trainAudio(r, state, last, gain, balance, this.emit, this.play, s)
+      this.scream(r, s, last, voices, balance)
       if (speed > 3.3 && !aboard && !last.aboard && gain > 0.2 && last.x !== undefined)
         passBy(last, p, speed, x, y, z, right, gain, balance, ground, this.play)
       else last.passing = false

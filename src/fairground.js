@@ -219,6 +219,13 @@ function lookout(b, k, group, anims) {
     cabin.glow().blob(i % 2 ? gold : red, lamp.x, 0.371, lamp.z, 0.135)
     cabin.beam(gold, polar(1.805, a, -0.131), polar(1.805, a + TAU / 24, -0.131), 0.037)
   }
+  // One bench runs around the deck, facing the windows.
+  turned(cabin, 24, [
+    [1.33, -0.3, white],
+    [1.33, -0.205, c],
+    [1.555, -0.205, white],
+    [1.555, -0.294],
+  ])
   const m = cabin.mesh()
   group.add(m)
   group.userData.seat = { anchor: m, eye: V(2.016, 0.09, 0), look: V(5, -1.19, -0.67) }
@@ -281,11 +288,12 @@ function orbit(b, k, group, anims) {
   for (let i = 0; i < 16; i++) {
     const a = (i * PI) / 8,
       p = polar(1.421, a)
-    disc.at(p.x, 0, p.z, -a - PI / 2)
-    disc.box(gold, 0, 0.026, 0, 0.447, 0.454, 0.352)
+    // Chairs face out, with their backs to the hub and room for the knees.
+    disc.at(p.x, 0, p.z, PI / 2 - a)
+    disc.box(gold, 0, 0.026, -0.071, 0.447, 0.454, 0.21)
     disc.box(red, 0, 0.202, -0.172, 0.422, 0.646, 0.118)
-    disc.box(dark, 0, 0.395, 0.24, 0.414, 0.054, 0.049)
-    disc.blob(white, 0, -0.193, 0.142, 0.173)
+    disc.box(dark, 0, 0.395, 0.13, 0.414, 0.054, 0.049)
+    disc.blob(white, 0, -0.193, 0, 0.173)
   }
   const m = disc.mesh()
   m.position.y = -4.19

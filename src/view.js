@@ -252,7 +252,7 @@ export class View {
     bakeLights(s)
     this.lake = buildScenery(s, this.world, this.anims, scenery, net)
     attractions(s, this.world, this.anims, this.trains, retained)
-    this.rideSeats = new RideSeats(this.world)
+    this.rideSeats = new RideSeats(this.world, this.trains)
     this.sceneryShadows.prepare(this.world)
     this.cache.prepare(this)
     this.walkCache.prepare(this)

@@ -2,7 +2,7 @@ import { Kit, V, T, palette, white, dark, gold, shade, balloon, lit } from './ki
 import { weather, height, pathY, TAU } from './park.js'
 import { shadeMaterial } from './world.js'
 import { surface } from './lighting.js'
-import { compactGuests, shareGuestVertices } from './compactGuests.js'
+import { compactGuests, seatedLimb, shareGuestVertices, shin, thigh } from './compactGuests.js'
 import { guestPosition, walkHeightAt } from './walk.js'
 
 // Each ring is [height, half width, half depth, z, band colour, x offset].
@@ -429,41 +429,59 @@ export function armShape(k, skin, band = false) {
   )
 }
 export function legShape(k) {
-  // A sneaker with a flat floor, raised leather heel, cream toecap and
-  // inset tongue. Each row connects directly to the next around the foot.
+  lowerLeg(k, 0.19, [[0.011, 0.051, 0.053]])
+}
+// A sneaker with a flat floor, raised leather heel, cream toecap and
+// inset tongue. Each row connects directly to the next around the foot.
+// The trouser rows above the sock close the leg of a walker or a rider.
+function lowerLeg(k, length, trousers) {
+  const rows = [
+    [0, 0, 0, 0.019],
+    [0, 0.047, 0.082, 0.019],
+    [0.02, 0.049, 0.084, 0.019, 0xffebb9],
+    [0.039, 0.049, 0.08, 0.017, 0x322137],
+    [0.047, 0.044, 0.078, 0.016, white],
+    [0.066, 0.04, 0.045, 0, 0x944028],
+    [0.07, 0.034, 0.037, 0, 0x322137],
+    [0.085, 0.035, 0.037, 0, white],
+    [0.096, 0.036, 0.038, 0, 0x3174ad],
+    [0.113, 0.036, 0.038, 0, white],
+    [0.119, 0.045, 0.045, 0, 0x242343],
+  ].map(([y, ...row]) => [y - length, ...row])
+  shape(k, 0x343656, [...rows, ...trousers], 6)
+  k.face(
+    white,
+    V(-0.021, 0.047 - length, 0.088),
+    V(0.021, 0.047 - length, 0.088),
+    V(0.019, 0.056 - length, 0.068),
+    V(-0.019, 0.056 - length, 0.068),
+  )
+  k.face(
+    white,
+    V(-0.017, 0.06 - length, 0.059),
+    V(0.017, 0.06 - length, 0.059),
+    V(0.015, 0.064 - length, 0.048),
+    V(-0.015, 0.064 - length, 0.048),
+  )
+}
+// Seated legs are cut at the knee. The rounded end of the thigh covers the
+// joint, so one pair of parts can sit, dangle, straddle or tuck up.
+function thighShape(k) {
   shape(
     k,
     0x343656,
     [
-      [-0.19, 0, 0, 0.019],
-      [-0.19, 0.047, 0.082, 0.019],
-      [-0.17, 0.049, 0.084, 0.019, 0xffebb9],
-      [-0.151, 0.049, 0.08, 0.017, 0x322137],
-      [-0.143, 0.044, 0.078, 0.016, white],
-      [-0.124, 0.04, 0.045, 0, 0x944028],
-      [-0.12, 0.034, 0.037, 0, 0x322137],
-      [-0.105, 0.035, 0.037, 0, white],
-      [-0.094, 0.036, 0.038, 0, 0x3174ad],
-      [-0.077, 0.036, 0.038, 0, white],
-      [-0.071, 0.045, 0.045, 0, 0x242343],
-      [0.011, 0.051, 0.053],
+      [-thigh - 0.044, 0, 0],
+      [-thigh - 0.032, 0.033, 0.033],
+      [-thigh, 0.047, 0.047],
+      [0.02, 0.051, 0.053],
+      [0.044, 0, 0],
     ],
     6,
   )
-  k.face(
-    white,
-    V(-0.021, -0.143, 0.088),
-    V(0.021, -0.143, 0.088),
-    V(0.019, -0.134, 0.068),
-    V(-0.019, -0.134, 0.068),
-  )
-  k.face(
-    white,
-    V(-0.017, -0.13, 0.059),
-    V(0.017, -0.13, 0.059),
-    V(0.015, -0.126, 0.048),
-    V(-0.015, -0.126, 0.048),
-  )
+}
+function shinShape(k) {
+  lowerLeg(k, shin, [[0.012, 0.043, 0.043]])
 }
 
 const guestSurface = surface(lit.clone(), 'paint', true)
@@ -502,7 +520,44 @@ export function avatar(f) {
     legs.push(l)
     root.add(l, a)
   }
-  return { root, head, legs, arms, stride: 0 }
+  // Joints for a ride, in the same order as the two walking legs.
+  const seated = [-1, 1].map((side) =>
+    [thighShape, shinShape].map((draw) => {
+      const kit = new Kit()
+      draw(kit)
+      const mesh = kit.mesh(guestSurface)
+      mesh.matrixAutoUpdate = mesh.visible = false
+      root.add(mesh)
+      return { mesh, side, part: draw === thighShape ? 'thigh' : 'shin' }
+    }),
+  )
+  return { root, head, legs, arms, seated: seated.flat(), stride: 0 }
+}
+
+// Friends sit in the same poses as the crowd, or swing their limbs on foot.
+export function poseAvatar({ legs, arms, seated }, swing, seat, seed, t) {
+  for (const { mesh, side, part } of seated) {
+    mesh.visible = !!seat
+    if (seat) seatedLimb(mesh.matrix, seat.pose, part, side)
+  }
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1
+    legs[i].visible = !seat
+    legs[i].rotation.x = -side * swing
+    arms[i].matrixAutoUpdate = !seat
+    if (seat)
+      seatedLimb(arms[i].matrix, seat.pose, 'arm', side, handsUp(seat.raised, seed, side, t), seat.mate)
+    else arms[i].rotation.x = side * swing * 0.74
+  }
+}
+
+// Every rider stops at a different height, just short of full stretch, with a
+// small wave of their own timed by the park's clock.
+export function handsUp(raised, seed, side, t) {
+  if (!raised) return 0
+  const reach = 0.97 - 0.021 * ((seed * 3 + (side > 0 ? 2 : 0)) % 5)
+  const wave = 0.028 * Math.sin(t * (8.3 + (seed % 4) * 0.9) + seed * 2.4 + side)
+  return raised * (reach + wave)
 }
 
 function parasol(k, c) {
@@ -583,6 +638,8 @@ export function guests(scene, park) {
       }),
     ),
     leg: batch(legShape, 1520),
+    thigh: batch(thighShape, 1520),
+    shin: batch(shinShape, 1520),
     arms: skins.map((skin, i) => batch((k) => armShape(k, skin, i % 2), 1520)),
   }
   const small = batch((k, slots) => compactGuests(k, looks, slots))
@@ -608,6 +665,9 @@ export function guests(scene, park) {
   function limb(draw, angle, x, y) {
     joint.makeRotationX(angle).setPosition(x, y, 0)
     draw(part.multiplyMatrices(matrix, joint))
+  }
+  function sit(draw, pose, name, side, raised, mate) {
+    draw(part.multiplyMatrices(matrix, seatedLimb(joint, pose, name, side, raised, mate)))
   }
   const jobs = { cleaner: 15, mechanic: 16, host: 17 }
   const projection = new T.Matrix4(),
@@ -664,14 +724,18 @@ export function guests(scene, park) {
         const depth = clip[3] * x + clip[7] * y + clip[11] * z + clip[15]
         const i = p.seed % 15
         opacity = 1
+        const { pose, raised, mate } = seat
+        const left = handsUp(raised, p.seed, -1, t),
+          right = handsUp(raised, p.seed, 1, t)
         if (pixels * scale < depth * detail) {
           const draw = pixels * scale < depth * 28 ? distant : small
-          draw(matrix, i, 2, 1, 1)
+          draw(matrix, i, pose.code + mate / 4, left, right)
         } else {
           full.bodies[i](matrix)
-          for (const side of [-1, 1]) {
-            limb(full.leg, -1.43, side * 0.05, 0.19)
-            limb(full.arms[i % 5], -1.04, side * 0.126, 0.363)
+          for (let side = -1; side <= 1; side += 2) {
+            sit(full.thigh, pose, 'thigh', side)
+            sit(full.shin, pose, 'shin', side)
+            sit(full.arms[i % 5], pose, 'arm', side, side < 0 ? left : right, mate)
           }
         }
         continue

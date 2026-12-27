@@ -48,7 +48,9 @@ export class ParkSound {
     this.enabled = true
     this.musicEnabled = true
     this.rideVolume = 100
-    this.mix = new RideMix((id, gain, rate, pan, sweep) => this.play(id, gain, rate, pan, sweep, true))
+    this.mix = new RideMix((id, gain, rate, pan, sweep, hold) =>
+      this.play(id, gain, rate, pan, sweep, true, hold),
+    )
     this.requested = new Set()
     this.buffers = {}
     this.beds = {}
@@ -56,6 +58,7 @@ export class ParkSound {
     this.levels = {}
     this.rideVoices = new Set()
     this.screams = 0
+    this.yells = []
     this.duckUntil = -1
     this.lastMix = -1
     this.distance = 0
@@ -217,19 +220,29 @@ export class ParkSound {
     src.start(t)
     src.stop(t + decay)
   }
-  play(id, gain = 0.48, rate = 1, pan = 0, sweep = 0, ride = false) {
+  play(id, gain = 0.48, rate = 1, pan = 0, sweep = 0, ride = false, hold = 0) {
     if (!this.ctx || !this.enabled) return
     const t = this.now
     const key = id === 'cheer' || id === 'plunge' ? 'riders' : id
     const accent = key === 'riders' || id === 'flyby' || id === 'swoop'
+    // Coaster screams say how long their drop lasts and may overlap. Allow
+    // three of similar loudness at once, each a little further back.
+    if (hold) {
+      this.yells = this.yells.filter((y) => y.until > t)
+      const over = this.yells.filter((y) => y.gain > gain * 0.6).length
+      if (over > 2) return
+      this.yells.push({ gain, until: t + hold / rate })
+      gain *= 1 - over * 0.2
+    }
     // A distant ride shouldn't mask a close pass or a drop in our own car.
     if (
+      !hold &&
       t - (this.last[key] ?? -20) < (cooldown[key] ?? 0.055) &&
       !(accent && gain > this.levels[key] * 1.65)
     )
       return
     // Two hills in quick succession should sound like different groups.
-    if (id === 'plunge' && t - this.last.plunge < 5 && this.buffers.cheer) id = 'cheer'
+    if (!hold && id === 'plunge' && t - this.last.plunge < 5 && this.buffers.cheer) id = 'cheer'
     if (id === 'plunge') this.last.plunge = t
     this.last[key] = t
     this.levels[key] = gain
@@ -253,8 +266,8 @@ export class ParkSound {
     if (!accent) return
     // The group trails off into a single, very recognizable yell. Keep that
     // tail occasional and let shorter reactions give way to the wheel noise.
-    if (id === 'plunge') {
-      const fade = [1.22, 1.67, 0.88, 2.15][this.screams++ % 4]
+    if (id === 'plunge' || hold) {
+      const fade = hold || [1.22, 1.67, 0.88, 2.15][this.screams++ % 4]
       voice.gain.setTargetAtTime(0, t + fade / rate, 0.23 / rate)
     }
     if (gain > 0.38) this.duckUntil = Math.max(this.duckUntil, t + (key === 'riders' ? 1.85 : 0.74))

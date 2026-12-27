@@ -331,8 +331,11 @@ export function vehicle(family, index, paint) {
       k.glow(0.54).box(0xffce84, -0.317, 0.694, 0, 0.346, 0.175, 0.519)
       k.box(dark, -0.317, 0.839, 0, 0.479, 0.082, 0.686)
     } else {
-      k.box(c, 0, 0.32, 0, 0.893, 0.16, 0.565)
+      // An open tub with back-to-back benches along the middle.
+      k.box(wood, 0, 0.289, 0, 0.84, 0.08, 0.21)
       for (let j of [-1, 1]) {
+        k.box(c, 0, 0.32, j * 0.268, 0.893, 0.16, 0.029)
+        k.box(c, j * 0.432, 0.32, 0, 0.029, 0.16, 0.507)
         k.box(gold, 0, 0.42, j * 0.284, 0.865, 0.057, 0.032)
         for (let x of [-0.392, 0.392]) k.box(white, x, 0.613, j * 0.259, 0.039, 0.404, 0.042)
       }

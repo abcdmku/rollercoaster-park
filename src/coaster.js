@@ -345,14 +345,14 @@ function coasterCar(body, deep) {
   }
   car.box(body, 0.232, 0.361, 0, 0.102, 0.258, 0.539)
   car.box(base, -0.256, 0.348, 0, 0.052, 0.231, 0.545)
-  // A continuous crash pad with separate grips for the two seats.
+  // A continuous crash pad, with a lap bar for each seat within arm's reach.
   car.box(body, 0.258, 0.516, 0, 0.067, 0.093, 0.512)
   car.box(gold, 0.253, 0.563, 0, 0.075, 0.019, 0.507)
   car.closeUp = true
   car.box(deep, 0.283, 0.27, 0, 0.024, 0.053, 0.498)
   car.box(0x343348, 0.216, 0.508, 0, 0.037, 0.095, 0.473)
   for (const side of [-1, 1]) {
-    const at = (z, y) => V(0.265, y, side * z)
+    const at = (z, y, x = 0.1) => V(x, y, side * z)
     car.face(
       white,
       V(0.286, 0.317, 0),
@@ -361,11 +361,11 @@ function coasterCar(body, deep) {
       V(0.286, 0.385, 0),
     )
     for (const z of [0.04, 0.211]) {
-      car.beam(steel, at(z, 0.555), at(z, 0.617), 0.018)
-      car.box(0xbfcbd2, 0.265, 0.617, side * z, 0.031, 0.031, 0.024)
+      car.beam(steel, at(z, 0.53, 0.21), at(z, 0.55), 0.018)
+      car.box(0xbfcbd2, 0.1, 0.55, side * z, 0.031, 0.031, 0.024)
     }
-    car.beam(dark, at(0.043, 0.617), at(0.208, 0.617), 0.026, 0.026, true)
-    for (const z of [0.054, 0.194]) car.box(gold, 0.265, 0.617, side * (z + 0.004), 0.029, 0.029, 0.008)
+    car.beam(dark, at(0.043, 0.55), at(0.208, 0.55), 0.026, 0.026, true)
+    for (const z of [0.054, 0.194]) car.box(gold, 0.1, 0.55, side * (z + 0.004), 0.029, 0.029, 0.008)
   }
   car.closeUp = false
   return car

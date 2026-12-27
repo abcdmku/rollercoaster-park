@@ -16,7 +16,7 @@ Click in the park or press a key to start audio. Open the red flag menu and clic
 
 The carousel, Pirate Ship and Teacups each play their own original tune, also generated with Sound. Open any ride's **Operations** tab to choose a tune or turn it off. The nearest ride with music leads the mix, so tunes don't pile up. **Red flag → Ride music** mutes the tunes on your computer and leaves the ride effects on.
 
-Stand beside the track to hear the wheels roar past in stereo. From the front seat, listen for the lift chain, the wind and riders screaming on the plunge, then the brakes as the train pulls in. Timber coasters clatter, trains chuff and whistle, and flumes splash down. Pirate Ship and Star Pendulum whoosh through the bottom of each swing. Cloud Hopper goes quiet at the top before the riders scream on the way down. Ride music dips briefly to let nearby sounds through.
+Stand beside the track to hear the wheels roar past in stereo. From the front seat, listen for the lift chain, the wind and the brakes as the train pulls in. Riders raise their hands and scream as their car tips over a big drop, from the front row to the back, then hold on again at the bottom. Timber coasters clatter, trains chuff and whistle, and flumes splash down. Pirate Ship and Star Pendulum whoosh through the bottom of each swing. Cloud Hopper goes quiet at the top before the riders scream on the way down. Ride music dips briefly to let nearby sounds through.
 
 Watch the paths and water as rain sets in. Drops stop at roofs, the pavement shines and you hear splashes when you walk. Guests and friends stay visible until they are close enough to block your view.
 

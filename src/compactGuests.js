@@ -2,6 +2,92 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { T, V, white, lit } from './kit.js'
 import { surface } from './lighting.js'
 
+// How a guest sits, in the guest's own frame so it banks and swings with the
+// seat. Angles are in radians from a limb hanging straight down: a negative
+// hip or reach goes forward, a positive shin tucks the feet back. Knees turn
+// out by `turn` and shoes by `toes`. `hands` lean out from the body, for the
+// hands at -x and +x. The full model and both map models read this one table.
+export const poses = {
+  // Feet on the floor of a car, cup, cabin or coach, hands on the bar or lap.
+  bench: { hip: -1.42, shin: 0.08, turn: 0.07, toes: 0.07, stance: 0.05, reach: -1.12, hands: [0, 0] },
+  // Shins hanging clear of a chair with nothing underneath.
+  dangle: {
+    hip: -1.36,
+    shin: -0.16,
+    turn: 0.05,
+    toes: 0.12,
+    stance: 0.052,
+    reach: -1.24,
+    hands: [0, 0],
+  },
+  // A leg down each flank of the horse. The pole stands on the rider's +x side.
+  astride: {
+    hip: -1.18,
+    shin: 0.1,
+    turn: 1.12,
+    toes: 0.2,
+    stance: 0.075,
+    reach: -1.2,
+    hands: [-0.24, 0.3],
+  },
+  // Low in the log with the knees up and the feet out in front.
+  log: {
+    hip: -1.92,
+    shin: -0.5,
+    turn: 0.04,
+    toes: 0.04,
+    stance: 0.048,
+    reach: -1.3,
+    hands: [-0.05, -0.05],
+  },
+}
+// The pose attribute holds a walking stride in [-1,1], or a seated pose from 2.
+// A quarter above or below the whole number marks a neighbour at +x or -x.
+Object.values(poses).forEach((pose, i) => (pose.code = 2 + i))
+export const thigh = 0.125,
+  shin = 0.134
+// Arms straight up, tipped forward and out to clear a cap. They have to grow to
+// show above such a big head. Two riders sharing a bench keep the inner arms
+// upright and stagger them front to back, instead of into each other's faces.
+export const raisedArm = {
+  angle: -2.9,
+  lean: 0.2,
+  inner: 0.03,
+  stagger: 0.13,
+  stretch: 0.85,
+  lift: 0.04,
+  out: 0.016,
+}
+
+const turned = new T.Euler()
+// Place one limb of a seated guest. `raised` runs from the bar to overhead and
+// `mate` is the side a neighbour sits on, or 0.
+export function seatedLimb(matrix, pose, part, side, raised = 0, mate = 0) {
+  if (part === 'arm') {
+    const mix = T.MathUtils.lerp
+    const inner = side === mate
+    const angle = raisedArm.angle + (inner ? raisedArm.stagger * mate : 0)
+    const lean = mix(pose.hands[side < 0 ? 0 : 1], inner ? raisedArm.inner : raisedArm.lean, raised)
+    turned.set(mix(pose.reach, angle, raised), 0, side * lean, 'XYZ')
+    matrix.makeRotationFromEuler(turned)
+    matrix.setPosition(side * (0.126 + raisedArm.out * raised), 0.363 + raisedArm.lift * raised, 0)
+    const e = matrix.elements,
+      long = 1 + raisedArm.stretch * raised
+    for (let i = 4; i < 7; i++) e[i] *= long
+    return matrix
+  }
+  matrix.makeRotationFromEuler(turned.set(pose.hip, side * pose.turn, 0, 'YXZ'))
+  matrix.setPosition(side * pose.stance, 0.19, 0)
+  if (part === 'thigh') return matrix
+  // Local +Y runs back up the thigh, from the knee to the hip.
+  const e = matrix.elements
+  const x = side * pose.stance - thigh * e[4],
+    y = 0.19 - thigh * e[5],
+    z = -thigh * e[6]
+  matrix.makeRotationFromEuler(turned.set(pose.shin, side * pose.toes, 0, 'YXZ'))
+  return matrix.setPosition(x, y, z)
+}
+
 // The map uses a single rig for every outfit. Each column is a tint and a
 // visibility flag. Negative part numbers mark optional pieces of that outfit.
 const shirt = 1,
@@ -31,20 +117,86 @@ function costume({ c, skin, hair, style, cap, pack, glasses }) {
   ]
 }
 
-function crowdMaterial(looks) {
+const float = (n) => n.toFixed(4)
+// The same joints as seatedLimb. The nearer map model bends at a mitred ring
+// halfway down the leg. The distant one has five corners per leg: fold them
+// into the wedge between the knee, the toes and the hip.
+const seatedRig = (distant) => `
+  int row = 2 * (int(guestPose.y + .5) - 2);
+  vec4 leg = guestSeats[row], hand = guestSeats[row + 1];
+  joint = position;
+  if (arm) {
+    float raised = side < 0. ? guestPose.z : guestPose.w;
+    float mate = 4. * (guestPose.y - floor(guestPose.y + .5));
+    bool inner = side == mate;
+    float up = ${float(raisedArm.angle)} + (inner ? ${float(raisedArm.stagger)} * mate : 0.);
+    float lean = inner ? ${float(raisedArm.inner)} : ${float(raisedArm.lean)};
+    lean = mix(side < 0. ? hand.y : hand.z, lean, raised);
+    limb = pitched(mix(hand.x, up, raised)) * rolled(side * lean);
+    joint -= vec3(side * .126, .363, 0.);
+    joint.y *= 1. + ${float(raisedArm.stretch)} * raised;
+    pivot = vec3(side * (.126 + ${float(raisedArm.out)} * raised), .363 + ${float(raisedArm.lift)} * raised, 0.);
+  } else if (side != 0.) {
+    mat3 upper = headed(side * leg.z) * pitched(leg.x);
+    mat3 knee = headed(side * .5 * (leg.z + hand.w)) * pitched(.5 * (leg.x + leg.y));
+    mat3 lower = headed(side * hand.w) * pitched(leg.y);
+    float mitre = 1. / cos(.5 * (leg.x - leg.y));
+    pivot = vec3(side * leg.w, .19, 0.);
+    vec3 bend = pivot - ${float(thigh)} * upper[1];
+    joint.x -= side * .05;
+    ${
+      distant
+        ? `if (position.y > .1) {
+      limb = knee;
+      pivot = bend;
+      joint.yz = vec2(0., .042 * mitre);
+    } else if (position.z > 0.) {
+      limb = lower;
+      pivot = bend;
+      joint.yz = vec2(-${float(shin)}, .08);
+    } else {
+      limb = upper;
+      joint.yz = vec2(0.);
+    }`
+        : `if (position.y > ${float(knee + 0.001)}) {
+      limb = upper;
+      joint.y = 0.;
+    } else if (position.y > ${float(knee - 0.001)}) {
+      limb = knee;
+      pivot = bend;
+      joint.yz = vec2(0., joint.z * mitre);
+    } else {
+      limb = lower;
+      pivot = bend;
+      joint.y = (joint.y - ${float(knee)}) * ${float(shin / knee)};
+    }`
+    }
+  }`
+const knee = 0.1
+const seats = Object.values(poses).flatMap(({ hip, shin, turn, toes, stance, reach, hands }) => [
+  new T.Vector4(hip, shin, turn, stance),
+  new T.Vector4(reach, ...hands, toes),
+])
+
+function crowdMaterial(looks, distant) {
   const dyes = looks.flatMap(costume)
   const material = surface(lit.clone(), 'paint', true)
   material.side = T.FrontSide
   const lighting = material.onBeforeCompile
   const key = material.customProgramCacheKey()
-  material.customProgramCacheKey = () => key + '-crowd-' + dyes.length
+  material.customProgramCacheKey = () => key + '-crowd-' + dyes.length + (distant ? '-far' : '')
   material.onBeforeCompile = (shader) => {
     lighting(shader)
     shader.uniforms.guestDyes = { value: dyes }
+    shader.uniforms.guestSeats = { value: seats }
     shader.vertexShader =
       `attribute vec2 guestPart;
       attribute vec4 guestPose;
       uniform vec4 guestDyes[${dyes.length}];
+      uniform vec4 guestSeats[${seats.length}];
+      mat3 pitched(float a) { return mat3(1., 0., 0., 0., cos(a), sin(a), 0., -sin(a), cos(a)); }
+      mat3 headed(float a) { return mat3(cos(a), 0., -sin(a), 0., 1., 0., sin(a), 0., cos(a)); }
+      mat3 rolled(float a) { return mat3(cos(a), sin(a), 0., -sin(a), cos(a), 0., 0., 0., 1.); }
       ` +
       shader.vertexShader
         .replace(
@@ -67,18 +219,22 @@ function crowdMaterial(looks) {
           float side = sign(guestPart.y);
           float swing = side < 0. ? guestPose.z : guestPose.w;
           float angle = side * guestPose.y * (arm ? -.51 * swing : .54);
-          // A walking stride stays in [-1,1]. Seated guests bend both
-          // legs forward and reach for the bar with both arms.
-          if (guestPose.y > 1.) angle = arm ? -1.04 : -1.43;
           mat2 gait = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
-          objectNormal.yz = gait * objectNormal.yz;`,
+          bool sitting = guestPose.y > 1.;
+          mat3 limb = mat3(1.);
+          vec3 joint = position, pivot = vec3(0.);
+          if (sitting) {
+            ${seatedRig(distant)}
+            objectNormal = limb * objectNormal;
+          } else objectNormal.yz = gait * objectNormal.yz;`,
         )
         .replace(
           '#include <begin_vertex>',
           `
           #include <begin_vertex>
-          vec2 pivot = vec2(arm ? .363 : .19, 0.);
-          transformed.yz = gait * (position.yz - pivot) + pivot;
+          vec2 socket = vec2(arm ? .363 : .19, 0.);
+          transformed.yz = gait * (position.yz - socket) + socket;
+          if (sitting) transformed = limb * joint + pivot;
           if (guestPart.x < 0. && dye.a == 0.) transformed = vec3(0., .35, 0.);`,
         )
   }
@@ -165,10 +321,11 @@ export function compactGuests(k, looks, slots, distant = false) {
   back(0.31, 0.085, 0.09, -0.052, -pack)
   // At map scale a hand is 2-4 pixels wide. A triangular cross section
   // needs only six vertices, even with a solid end and a separate boot.
-  function limb(x, top, bottom, front, rear, width, color, open = false) {
+  function limb(x, top, bottom, front, rear, width, color, open = false, bend = 0) {
     const section = (y) => [V(x - width, y, front), V(x + width, y, front), V(x, y, rear)]
     const a = section(bottom),
-      b = section(top)
+      b = section(top),
+      m = bend && section(bend)
     if (distant) {
       // A slanted rear edge joins the waist or sleeve. Keep a solid
       // triangular sole, including the toe as the foot swings forward.
@@ -182,7 +339,10 @@ export function compactGuests(k, looks, slots, distant = false) {
     }
     for (let i = 0; i < 3; i++) {
       const j = (i + 1) % 3
-      k.face(color, a[i], a[j], b[j], b[i])
+      if (m) {
+        k.face(color, a[i], a[j], m[j], m[i])
+        k.face(color, m[i], m[j], b[j], b[i])
+      } else k.face(color, a[i], a[j], b[j], b[i])
     }
     if (!open) {
       k.face(color, b[0], b[1], b[2])
@@ -193,14 +353,14 @@ export function compactGuests(k, looks, slots, distant = false) {
     if (distant) {
       limb(side * 0.05, 0.224, 0, 0.052, -0.065, 0.046, 0x343656)
     } else {
-      limb(side * 0.05, 0.194, 0.057, 0.039, -0.06, 0.041, 0x343656, true)
+      limb(side * 0.05, 0.194, 0.057, 0.039, -0.06, 0.041, 0x343656, true, knee)
       limb(side * 0.05, 0.074, 0, 0.072, -0.064, 0.048, 0x502d31)
     }
     mark(0, side)
     limb(side * 0.126, 0.328, 0.179, 0.051, -0.04, 0.037, white)
     mark(skin, side * 2)
   }
-  const mesh = k.mesh(crowdMaterial(looks))
+  const mesh = k.mesh(crowdMaterial(looks, distant))
   const geometry = mesh.geometry
   geometry.setAttribute('guestPart', new T.Int8BufferAttribute(parts, 2))
   shareGuestVertices(mesh)
