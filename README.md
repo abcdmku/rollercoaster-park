@@ -56,7 +56,7 @@ The camera and sun/moon buttons sit beside the calendar on wider screens. **Red 
 
 Desktop play starts in **Fine pixels**. On a 1920 × 1080 display with hardware acceleration, each park pixel covers a 2 × 2 square in both the overhead and first-person views. Small windows use finer steps, and the software renderer uses larger steps to keep the park responsive. The colour shading follows the models as the camera moves. Menus stay at screen resolution.
 
-Open the eye menu and choose **Art style** to switch to **Classic** for full-resolution outlines, **Smooth** for softer edges or **Pixels** for chunky 256-colour first-person views. Phones start in Pixels, upright or on their side, and use the same palette with slightly smaller pixels overhead. Saved art preferences take priority.
+Open the eye menu and choose **Art style** to switch to **Classic** for full-resolution outlines, **Smooth** for softer edges or **Pixels** for chunky 256-colour first-person views. Phones start in Pixels, upright or on their side, and use the same palette with finer pixels overhead. Saved art preferences take priority.
 
 The mouse wheel eases toward the point under the pointer. **Q** and **E** turn the park a quarter turn. Enable reduced motion on your device to make both changes immediate. Middle-button and Alt drags always follow the pointer directly.
 

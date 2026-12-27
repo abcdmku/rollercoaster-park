@@ -159,12 +159,12 @@ test('first-person colour lookup uses all 256 shades and whole pixels on desktop
   assert.equal(visitorScale(1920, 1080), 4)
 })
 
-test('phones keep an even grid of larger pixels overhead and bigger screens stay fine', () => {
+test('phones keep an even grid of slightly larger pixels overhead and bigger screens stay fine', () => {
   for (const [ratio, screenPixels] of [
-    [1, 2],
-    [2, 3],
-    [2.625, 4],
-    [3, 5],
+    [1, 1],
+    [2, 2],
+    [2.625, 3],
+    [3, 4],
   ]) {
     for (const [w, h] of [
       [390, 844],

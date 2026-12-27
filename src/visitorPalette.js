@@ -75,10 +75,10 @@ export function visitorScale(w, h) {
   return Math.max(1, Math.min(Math.floor(Math.min(w, h) / 180), Math.round(Math.max(w, h) / 439)))
 }
 
-// Phones keep the chunky pixels overhead too, in smaller steps than a walk so
+// Phones use the same palette overhead, with much finer pixels than a walk so
 // guests and signs stay readable. Each one covers a whole number of the
 // screen's own pixels, which keeps the grid even on 2x and 3x displays.
-const phone = (w, h) => Math.min(w, h) < 500
+export const isPhone = (w, h) => Math.min(w, h) < 500
 export function mapScale(w, h, ratio = 1) {
-  return phone(w, h) ? Math.max(1, Math.round((5 / 3) * ratio) / ratio) : 1
+  return isPhone(w, h) ? Math.max(1, Math.floor((4 / 3) * ratio + 1e-6) / ratio) : 1
 }

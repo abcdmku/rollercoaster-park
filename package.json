@@ -1,6 +1,6 @@
 {
   "name": "rollercoaster-park",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "Rollercoaster Park is a retro 3D theme park simulator with offline play and multiplayer.",
   "scripts": {
     "test": "node --test",

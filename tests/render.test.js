@@ -60,7 +60,11 @@ test('Pixels reaches the overhead view on phones and stays in first person on de
     view.setPixelSize(walk)
     return [canvas.width, canvas.height, view.indexed]
   }
-  assert.deepEqual(pixels(390, 844, false), [195, 422, true])
+  globalThis.devicePixelRatio = 3
+  assert.deepEqual(pixels(390, 844, false), [293, 633, true])
+  globalThis.devicePixelRatio = 2
+  assert.deepEqual(pixels(390, 844, false), [390, 844, true])
+  delete globalThis.devicePixelRatio
   assert.deepEqual(pixels(390, 844, true), [195, 422, true])
   assert.deepEqual(pixels(1920, 1080, false), [1920, 1080, false])
   assert.deepEqual(pixels(1920, 1080, true), [480, 270, true])

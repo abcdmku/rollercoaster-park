@@ -5,7 +5,7 @@ import { invalidateMap } from './guideMap.js'
 import { palettePass } from './palette.js'
 import { FrameBudget, pixelBudget, softwareRenderer } from './display.js'
 import { SceneryCache } from './sceneryCache.js'
-import { mapScale, visitorScale } from './visitorPalette.js'
+import { isPhone, mapScale, visitorScale } from './visitorPalette.js'
 import { atmosphere, bakeLights, lightScene } from './lighting.js'
 import { SceneryShadows } from './shadows.js'
 import { skyDome, skyClouds, backdrop } from './sky.js'
@@ -129,11 +129,9 @@ export class View {
       // sizes. Don't force tiny windows down to an unreadable resolution.
       if (Math.min(this.w, this.h) >= fit * 360) step = Math.max(step, fit)
     }
-    const chunk =
-      this.finish === 'pixel' && !firstPerson
-        ? mapScale(this.w, this.h, globalThis.devicePixelRatio)
-        : 1
-    this.indexed = pixelWalk || chunk > 1
+    const pixelMap = !firstPerson && this.finish === 'pixel' && isPhone(this.w, this.h)
+    const chunk = pixelMap ? mapScale(this.w, this.h, globalThis.devicePixelRatio) : 1
+    this.indexed = pixelWalk || pixelMap
     const factor = pixelWalk
       ? 1 / (this.pixelScale ?? visitorScale(this.w, this.h))
       : Math.min(1 / step, 1 / chunk, Math.sqrt(limit / (this.w * this.h)))
