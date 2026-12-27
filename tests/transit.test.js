@@ -93,7 +93,7 @@ test('the train unloads at the next station and boards only its waiting passenge
     const p = person(s, '', st.access)
     p.board = i
     p.target = b.id
-    assert.equal(joinQueue(s, p, b), true)
+    assert.equal(joinQueue(s, p, b, net), true)
     return p
   })
   const [a, c] = passengers
@@ -111,6 +111,8 @@ test('the train unloads at the next station and boards only its waiting passenge
       () => {},
     )
   move(0.1)
+  assert.ok(a.queuing && c.queuing)
+  for (let i = 0; i < 30 && !a.seated; i++) move(0.1)
   assert.ok(a.seated && c.queuing)
   move(2)
   assert.equal(b.running, true)
@@ -119,7 +121,7 @@ test('the train unloads at the next station and boards only its waiting passenge
   assert.equal(b.dock, 1)
   assert.equal(b.running, false)
   assert.deepEqual([a.x, a.z], b.stops[0].egress)
-  move(0.1)
+  for (let i = 0; i < 30 && !c.seated; i++) move(0.1)
   assert.ok(c.seated && !c.queuing)
   const copy = decodePark(JSON.stringify(s))
   assert.equal(copy.net.byId[b.id].dock, 1)

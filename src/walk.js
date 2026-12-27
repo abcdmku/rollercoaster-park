@@ -1,4 +1,5 @@
 import { clamp, findRoute, key, pathY, TAU } from './park.js'
+import { queueApproach, queueEntry } from './operations.js'
 import { counters, serviceSites } from './visit.js'
 
 // The local camera can walk freely, match a queue position or follow a visitor.
@@ -8,10 +9,19 @@ const radius = 0.17
 const fromAngle = (x, z) => Math.atan2(x, -z)
 
 export function walkHeight(s, p) {
-  const [x, z] = tileOf(p),
+  return walkHeightAt(s, p.x, p.z, p.watch || p.attached ? p.queueGuest : null)
+}
+
+export function walkHeightAt(s, px, pz, guest) {
+  // The last step inside the turnstile can cross the edge of the path tile.
+  // Stay on the platform level, including in an underground station.
+  if (guest?.lineDistance < 0) return pathY(s, guest.x, guest.z)
+  const x = Math.round(px),
+    z = Math.round(pz),
     deck = s.decks?.[key(x, z)]
-  const offset = deck ? [p.x - x, p.z - z, x - p.x, z - p.z][deck.dir] * deck.rise * 0.38 : 0
-  return pathY(s, x, z) + offset
+  if (!deck) return pathY(s, x, z)
+  const offset = (deck.dir % 2 ? pz - z : px - x) * (deck.dir < 2 ? 1 : -1)
+  return (deck.low + (0.5 + offset) * deck.rise) * 0.38
 }
 
 export function nearestPath(net, x, z, avoidGates = false) {
@@ -82,15 +92,29 @@ function slide(p, net, dx, dz) {
 }
 
 export function entrances(net) {
+  if (net.entrances) return net.entrances
   const sites = []
   for (const ride of net.rides) {
-    for (const [index, stop] of [ride, ...(ride.stops || [])].entries()) {
-      if (!stop.access || !net.links[key(...stop.access)]) continue
-      const name = ride.name + (ride.stops?.length ? ' · Station ' + (index + 1) : '')
-      sites.push({ name, at: stop.access, ride, index, dir: stop.ports?.in?.[2] })
+    for (let index = 0; index <= (ride.stops?.length || 0); index++) {
+      const at = queueEntry(net, ride, index)
+      if (!at || !net.links[key(...at)]) continue
+      // Approach a painted queue from the back and look along it toward the gate.
+      const approach = queueApproach(net, ride, index)
+      const [x, z] = approach
+      const dir = x > at[0] ? 0 : x < at[0] ? 2 : z > at[1] ? 1 : 3
+      sites.push({
+        get name() {
+          return ride.name + (ride.stops?.length ? ' · Station ' + (index + 1) : '')
+        },
+        at,
+        approach,
+        ride,
+        index,
+        dir,
+      })
     }
   }
-  return sites
+  return (net.entrances = sites)
 }
 
 export function nearby(p, net, sites = entrances(net)) {
@@ -114,7 +138,18 @@ export function walkTo(p, net, at, name) {
   const from = tileOf(p)
   const path = findRoute(net, from, at)
   if (!path) return false
-  p.trip = { name, at, steps: [from, ...path], look: false }
+  const steps = [from, ...path]
+  const entry = entrances(net).find((site) => site.at[0] === at[0] && site.at[1] === at[1])
+  if (entry) {
+    const [x, z] = entry.approach
+    // A dead end can have a fence behind the last place in line. Keep
+    // the walker's footprint inside the path until they join.
+    const edge = 0.5 - radius - 0.001
+    steps[steps.length - 1] = clear(net, { x: at[0], z: at[1] }, x, z)
+      ? entry.approach
+      : [at[0] + clamp(x - at[0], -edge, edge), at[1] + clamp(z - at[1], -edge, edge)]
+  }
+  p.trip = { name, at, steps, look: false }
   return true
 }
 
@@ -191,7 +226,7 @@ export function look(p, dx, dy) {
   p.yaw = (p.yaw + dx) % TAU
   p.pitch = clamp(p.pitch + dy, -1.28, 1.28)
   if (p.trip) p.trip.look = true
-  if (p.watch) p.freeLook = 1.9
+  if (p.watch || p.attached) p.freeLook = 1.9
   if (p.friend) p.followLook = 1.9
 }
 
@@ -223,13 +258,23 @@ export function walkStep(p, net, input, dt, reduced = false) {
 
 // Share the model's position, including its lane on the path. This keeps
 // picking, map tracking and the final approach aimed at the same person.
-export function guestPosition(g) {
-  if (g.line) return g.line
-  const next = g.route[0]
-  const x = next ? g.x + (next[0] - g.x) * g.u : g.x
-  const z = next ? g.z + (next[1] - g.z) * g.u : g.z
-  if (g.seed == null) return [x, z]
-  return [x + ((g.seed % 19) / 19 - 0.5) * 0.58, z + ((g.seed % 11) / 11 - 0.5) * 0.56]
+export function guestPosition(g, out) {
+  if (g.line && !out) return g.line
+  out ??= []
+  if (g.line) {
+    out[0] = g.line[0]
+    out[1] = g.line[1]
+    return out
+  }
+  const next = (g.route.length <= 1 && g.approach) || g.route[0]
+  const u = g.route.length ? g.u : 1
+  const x = next ? g.x + (next[0] - g.x) * u : g.x
+  const z = next ? g.z + (next[1] - g.z) * u : g.z
+  // Merge onto the centerline over the final tile, including the tick before joining.
+  const lane = !g.target || g.route.length > 1 ? 1 : 1 - u
+  out[0] = g.seed == null ? x : x + ((g.seed % 19) / 19 - 0.5) * 0.58 * lane
+  out[1] = g.seed == null ? z : z + ((g.seed % 11) / 11 - 0.5) * 0.56 * lane
+  return out
 }
 
 export function nearestGuest(s, p) {
@@ -252,11 +297,14 @@ export function trackVisitor(p, guest, net, dt, reduced, initial = false) {
   const [a, b] = guest.route[0] || [guest.x, guest.z]
   const [x, z] = guestPosition(guest)
   const d = Math.hypot(x - p.x, z - p.z)
-  const blend = initial || !guest.queuing || d > 1.5 || d < 0.002 ? 1 : Math.min(1, dt * 10)
+  // Joining from a neighboring tile and multiplayer corrections can both leave
+  // a gap. Catch up at a bounded speed while tracking normal steps directly.
+  const blend = initial || !guest.queuing || d < 0.002 ? 1 : Math.min(1, (dt * 5.5) / d)
   p.x += (x - p.x) * blend
   p.z += (z - p.z) * blend
+  p.queueGuest = guest.queuing ? guest : null
   p.bob = !reduced && guest.route.length && !guest.queuing ? Math.sin(guest.u * 7) * 0.008 : 0
-  if (!p.watch) return
+  if (!p.watch && !p.attached) return
   p.freeLook = Math.max(0, (p.freeLook || 0) - dt)
   if (p.freeLook) return
   let angle = Math.PI - guest.dir

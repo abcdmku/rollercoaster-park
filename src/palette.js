@@ -25,6 +25,9 @@ export function palettePass(renderer, supersample = false) {
     image: { value: target.texture },
     zMap: { value: depth },
     halo: { value: glow.texture },
+    previous: { value: null },
+    boarding: { value: 1 },
+    lowPower: { value: false },
     pixel: { value: delta },
     scale: { value: 1 },
     clip: { value: new T.Vector2() },
@@ -57,10 +60,10 @@ export function palettePass(renderer, supersample = false) {
     uniforms,
     vertexShader,
     fragmentShader: `varying vec2 tex;
-    uniform sampler2D image, zMap, halo;
+    uniform sampler2D image, zMap, halo, previous;
     uniform vec2 pixel,clip;
-    uniform float scale,lamps;
-    uniform bool perspective,ink,indexed;
+    uniform float scale,lamps,boarding;
+    uniform bool perspective,ink,indexed,lowPower;
     uniform highp sampler3D swatches;
     vec3 nearestColor(vec3 c){
       return texture(swatches,(clamp(c,0.,1.)*31.+.5)/32.).rgb;
@@ -102,6 +105,7 @@ export function palettePass(renderer, supersample = false) {
     vec3 shadePixel(vec2 uv){
       vec4 source=texture2D(image,uv);
       vec3 c=source.rgb;
+      if(lowPower&&!ink) return c;
       float z=depthAt(uv);
       float unit=perspective?scale/max(.035,z):scale;
       float glow=1.-source.a;
@@ -109,8 +113,12 @@ export function palettePass(renderer, supersample = false) {
         float r=clamp(unit*.235,2.,11.);
         vec2 span=pixel*r;
         float stepZ=r/unit;
-        float occ=cavity(uv,vec2(span.x,0.),z,stepZ)+cavity(uv,vec2(0.,span.y),z,stepZ)
-          +cavity(uv,span*.46,z,stepZ*.65)+cavity(uv,span*vec2(-.46,.46),z,stepZ*.65);
+        float occ=cavity(uv,vec2(span.x,0.),z,stepZ)+cavity(uv,vec2(0.,span.y),z,stepZ);
+        #ifdef SUPERSAMPLE
+          occ+=cavity(uv,span*.46,z,stepZ*.65)+cavity(uv,span*vec2(-.46,.46),z,stepZ*.65);
+        #else
+          occ*=1.7;
+        #endif
         c*=1.-vec3(.093,.084,.068)*min(occ,3.25)*(1.-glow);
         if(ink){
           vec4 nearZ=vec4(depthAt(uv+vec2(pixel.x,0.)),depthAt(uv-vec2(pixel.x,0.)),
@@ -133,7 +141,6 @@ export function palettePass(renderer, supersample = false) {
     }
     void main(){
       vec2 p=gl_FragCoord.xy;
-      float noise=hash(p);
       // For offline capture, average four separately shaded points before
       // choosing a palette colour. Keep one hard-edged output pixel.
       #ifdef SUPERSAMPLE
@@ -143,28 +150,36 @@ export function palettePass(renderer, supersample = false) {
       #else
         vec3 c=shadePixel(tex);
       #endif
-      if(lamps>.05||perspective){
+      if(!lowPower&&(lamps>.05||perspective)){
         vec3 light=glowAt(vec2(0.))*.25;
+        #ifdef SUPERSAMPLE
         for(int i=0;i<8;i++){
           float angle=float(i)*.785398;
           vec2 dir=vec2(cos(angle),sin(angle));
           light+=glowAt(dir*3.2)*.066+glowAt(dir*7.2)*.029;
         }
+        #else
+          vec2 d=vec2(3.2,0.);
+          light+=.132*(glowAt(d)+glowAt(-d)+glowAt(d.yx)+glowAt(-d.yx));
+          d=vec2(4.8,4.8);
+          light+=.058*(glowAt(d)+glowAt(-d)+glowAt(vec2(d.x,-d.y))+glowAt(vec2(-d.x,d.y)));
+        #endif
         c+=light*(indexed?.56:1.05);
       }
-      float leaves=smoothstep(.02,.14,c.g-max(c.r,c.b)*.88);
       c=pow(max(vec3(0.),c),vec3(.463));
       c=c*vec3(1.023,1.,.985)+vec3(-.012,-.007,.006);
       if(indexed){
         c=retroColor(c,p);
       }else if(ink){
         float dither=mod(floor(p.x)+floor(p.y),2.)-.5;
-        c*=1.+(noise-.5)*(.018+.064*leaves);
+        float leaves=smoothstep(.02,.14,c.g-max(c.r,c.b)*.88);
+        c*=1.+(hash(p)-.5)*(.018+.064*leaves);
         vec3 tint=retroColor(c,p);
         // Preserve finer gradients in the reduced park view.
         c=mix(c,tint,.55);
         c=floor(clamp(c,0.,1.)*27.+.5+dither*.34)/27.;
-      } else c+=(noise-.5)*.006;
+      }
+      if(boarding<1.) c=mix(texture2D(previous,tex).rgb,c,smoothstep(0.,1.,boarding));
       gl_FragColor=vec4(c,1.);
     }`,
     depthTest: false,
@@ -172,7 +187,15 @@ export function palettePass(renderer, supersample = false) {
   })
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), material)
   screen.add(quad)
-  return (scene, cam, scale, ink, firstPerson) => {
+  let frozen
+  const draw = (scene, cam, { ink, firstPerson, lowPower, boarding }) => {
+    if (frozen && boarding === 1) {
+      frozen.dispose()
+      frozen = null
+      uniforms.previous.value = null
+    }
+    uniforms.boarding.value = boarding
+    uniforms.lowPower.value = lowPower
     uniforms.indexed.value = firstPerson && ink
     if (ink && !uniforms.swatches.value) {
       const map = new T.Data3DTexture(colorCube(), 32, 32, 32)
@@ -182,6 +205,11 @@ export function palettePass(renderer, supersample = false) {
     }
     renderer.getDrawingBufferSize(size)
     const factor = supersample ? 2 : 1
+    const samples = lowPower ? 0 : Math.min(4, renderer.capabilities.maxSamples)
+    if (target.samples !== samples) {
+      target.dispose()
+      target.samples = samples
+    }
     if (size.x * factor !== target.width || size.y * factor !== target.height) {
       target.setSize(size.x * factor, size.y * factor)
       glow.setSize(Math.max(1, Math.ceil(size.x / 3)), Math.max(1, Math.ceil(size.y / 3)))
@@ -192,12 +220,12 @@ export function palettePass(renderer, supersample = false) {
     uniforms.ink.value = ink
     uniforms.scale.value = cam.isPerspectiveCamera
       ? size.y * cam.projectionMatrix.elements[5] * 0.5
-      : (scale * size.x) / renderer.domElement.clientWidth
+      : size.x * cam.projectionMatrix.elements[0] * 0.5
     renderer.setRenderTarget(target)
     atmosphere.writeGlow.value = true
     renderer.render(scene, cam)
     atmosphere.writeGlow.value = false
-    if (uniforms.lamps.value > 0.05 || cam.isPerspectiveCamera) {
+    if (!lowPower && (uniforms.lamps.value > 0.05 || cam.isPerspectiveCamera)) {
       renderer.setRenderTarget(glow)
       quad.material = prefilter
       renderer.render(screen, camera)
@@ -206,4 +234,16 @@ export function palettePass(renderer, supersample = false) {
     quad.material = material
     renderer.render(screen, camera)
   }
+  // The previous frame is still in our render targets. Reapply its grading
+  // once on the GPU, without reading pixels back to JS or keeping a history.
+  draw.freeze = () => {
+    frozen ??= new T.WebGLRenderTarget(size.x, size.y, { depthBuffer: false })
+    uniforms.previous.value = null
+    uniforms.boarding.value = 1
+    renderer.setRenderTarget(frozen)
+    renderer.render(screen, camera)
+    renderer.setRenderTarget(null)
+    uniforms.previous.value = frozen.texture
+  }
+  return draw
 }

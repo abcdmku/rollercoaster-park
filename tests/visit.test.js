@@ -60,7 +60,7 @@ test('players join behind simulated guests, wait for actual capacity, pay only o
   const seats = seatsPerTrain(b, { seats: 32 })
   const front = person(s, '', b.access)
   front.target = b.id
-  joinQueue(s, front, b)
+  joinQueue(s, front, b, net)
   transactVisit(s, net, 'solo', order(b))
   const p = passFor(s, 'solo')
   const sales = s.revenue.rides
@@ -75,12 +75,15 @@ test('players join behind simulated guests, wait for actual capacity, pay only o
   }
   b.running = false
   b.progress = 0
-  run(s, net, 1)
+  for (let i = 0; i < 30 && !front.seated; i++) run(s, net, 1)
   assert(front.seated && !p.seated && p.queuing)
   assert.equal(p.position, 1)
   assert.equal(s.revenue.rides, sales + b.price)
   s.people.pop()
   run(s, net, 1)
+  assert(!p.seated, 'the next guest must walk up to the gate')
+  for (let i = 0; i < 20 && !p.seated; i++) run(s, net, 1)
+  assert(p.seated)
   assert.equal(p.train, 0)
   assert.equal(p.wallet, 60 - b.price)
   assert.equal(s.revenue.rides, sales + b.price * 2)

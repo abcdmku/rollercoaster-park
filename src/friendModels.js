@@ -1,5 +1,5 @@
 import { T, V } from './kit.js'
-import { walkHeight } from './walk.js'
+import { walkHeightAt } from './walk.js'
 
 // A depth-tested, nearest-filtered sign keeps names with their owners behind
 // scenery and in tunnels. Create the texture only once per player.
@@ -87,7 +87,7 @@ export class FriendModels {
         continue
       }
       const target = f.pose
-      if (!a.pose || Math.hypot(a.pose.x - target.x, a.pose.z - target.z) > 2.2) {
+      if (!a.pose || (!f.pass?.queuing && Math.hypot(a.pose.x - target.x, a.pose.z - target.z) > 2.2)) {
         a.pose = { ...target }
         view.dirty = true
       }
@@ -99,11 +99,12 @@ export class FriendModels {
       a.last = now
       const delta = target.yaw - p.yaw,
         turn = Math.atan2(Math.sin(delta), Math.cos(delta))
-      const blend = 1 - Math.exp(-dt / 57)
+      const turnBlend = 1 - Math.exp(-dt / 57)
+      const blend = f.pass?.queuing && d > 0 ? Math.min(turnBlend, (dt * 0.0055) / d) : turnBlend
       if (d > 0.001 || Math.abs(turn) > 0.001 || a.moving) view.dirty = true
       p.x += dx * blend
       p.z += dz * blend
-      p.yaw += turn * blend
+      p.yaw += turn * turnBlend
       a.stride += d * blend * 7.1
       a.moving = d > 0.008
     }
@@ -111,7 +112,7 @@ export class FriendModels {
   draw(view, walker, party, cut) {
     const cam = view.camera
     let side, front, origin
-    if (party?.partner) {
+    if (party?.paired) {
       origin = cam.position.clone()
       front = cam.getWorldDirection(V()).projectOnPlane(cam.up).normalize()
       side = V().crossVectors(front, cam.up).normalize()
@@ -121,7 +122,7 @@ export class FriendModels {
     for (const f of view.friends || []) {
       const a = this.models.get(f.id),
         { root, legs, arms, label } = a
-      const paired = origin && f.pass === party.partner
+      const paired = party?.partner && f.pass === party.partner
       root.visible = !!(paired || a.pose)
       if (!root.visible) continue
       let swing = 0
@@ -142,7 +143,7 @@ export class FriendModels {
         label.visible = false
       } else {
         const p = a.pose,
-          y = walkHeight(view.s, p)
+          y = walkHeightAt(view.s, p.x, p.z, f.pass)
         const fade = guestOpacity(walker, p.x, y, p.z)
         if ((cut && y >= 0) || !fade) {
           root.visible = false

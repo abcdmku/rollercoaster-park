@@ -1,5 +1,5 @@
 import { active, goods, key } from './park.js'
-import { platform } from './operations.js'
+import { queueEntry } from './operations.js'
 import { partyLimit, passFor, pocket, queueParty } from './visit.js'
 
 export const swatches = [
@@ -65,13 +65,14 @@ export class Outing {
         if (pass?.seated) pose = null
         else if (pass?.queuing) {
           const [x, z] = pass.line || [pass.x, pass.z]
-          pose = { x, z, yaw: pose?.yaw ?? Math.PI - pass.dir }
+          pose = { x, z, yaw: Math.PI - pass.dir }
         }
         const ride = pass?.target && net.byId[pass.target]
         return {
           ...m,
           pass,
-          pose: pose && path(net, pose) ? pose : null,
+          // The host controls queued positions, including the step off-path into the gate.
+          pose: pose && (pass?.queuing || path(net, pose)) ? pose : null,
           color: swatches[m.slot],
           status: pass?.seated
             ? 'Riding ' + ride?.name
@@ -160,7 +161,7 @@ export class Outing {
         cmd.price !== b.price
       )
         throw Error('Ride unavailable or price changed')
-      const at = platform(b, index)?.access
+      const at = queueEntry(net, b, index)
       if (!at || !byGate(net, this.poses.get(id), at)) throw Error('Walk up to the entrance first')
       if (this.ticket(id)?.target || (this.ticket(id) || pocket).wallet < b.price)
         throw Error('Check your wallet and finish your current visit')
@@ -211,7 +212,7 @@ export class Outing {
     if (q && now - this.checked >= 100) {
       this.checked = now
       const b = net.byId[q.id],
-        at = platform(b, q.index)?.access
+        at = b && queueEntry(net, b, q.index)
       if (
         !b ||
         !active(b) ||

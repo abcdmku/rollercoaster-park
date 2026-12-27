@@ -87,6 +87,7 @@ import {
   pathSection,
 } from './build.js'
 import { skies } from './lighting.js'
+import { paintOpening } from './loading.js'
 import { drawGrid, drawDraft, highlight, trestle, booth, lift, pointer } from './site.js'
 import { height, pathY, ground, near } from './park.js'
 import {
@@ -122,6 +123,7 @@ import {
 const $ = (q) => document.querySelector(q),
   root = $('#ui'),
   canvas = $('#park')
+let opening = $('#opening')
 const tools = {
   select: 'Select',
   rides: 'Rides',
@@ -206,9 +208,28 @@ function library() {
   }
   return html + bar(button('menu', 'Back'))
 }
+await paintOpening()
 let s = newPark(document.body.dataset.start || 'pine'),
   net = connect(s),
   view = new View(canvas, s)
+const shadingKey = gameId + '-pixel-shading'
+const waterKey = gameId + '-reflections'
+const performanceKey = gameId + '-performance-mode'
+try {
+  const shading = readSetting(shadingKey)
+  if (shading != null) view.noInk = shading === 'off'
+  view.reflections = readSetting(waterKey) !== 'off'
+  view.lowPower = readSetting(performanceKey) === 'on'
+} catch {
+  // Use device defaults when site storage is unavailable.
+}
+function rememberView(key, on) {
+  try {
+    localStorage.setItem(key, on ? 'on' : 'off')
+  } catch {
+    // The choice still applies to the current session.
+  }
+}
 let speed = 1,
   lastSpeed = 1,
   tool = 'select',
@@ -504,7 +525,18 @@ function sync() {
   }
   drawMap()
 }
+// Pointer events can arrive faster than the display. Paint the latest viewport
+// once on the next frame and let the main view pan at the full refresh rate.
+let mapPending = false,
+  lastMap = -Infinity
 function drawMap() {
+  mapPending = true
+}
+function paintMap(now) {
+  if (!mapPending || view.walk || view.riding || now - lastMap < 1000 / 30) return
+  mapPending = false
+  if (!$('.minimap').classList.contains('big')) return
+  lastMap = now
   const map = $('#map'),
     ctx = map.getContext('2d'),
     width = map.width,
@@ -1845,7 +1877,15 @@ function render(refresh = false) {
         ),
       ) +
       bar(button('walk', 'Walk as a guest (X)', 'good')) +
-      bar(toggle('reflections', 'Water reflections', view.reflections)) +
+      bar(
+        toggle(
+          'performance',
+          'Performance mode',
+          view.lowPower,
+          'Use smaller shadows, 720p or lower and no reflections',
+        ),
+        view.lowPower ? '' : toggle('reflections', 'Water reflections', view.reflections),
+      ) +
       bar(toggle('cashlabels', 'Show ride income and costs', cashLabels.enabled)) +
       bar(toggle('cut', 'Underground cutaway (U)', view.cut)) +
       bar(toggle('grid', 'Show grid', gridLock), toggle('ink', 'Pixel shading', !view.noInk)) +
@@ -2295,7 +2335,10 @@ function act(command) {
     if (a === 'lighting') {
       view.lighting = v === undefined ? (view.lighting + 1) % skies.length : Number(v)
       view.renderer.shadowMap.needsUpdate = true
-    } else view.reflections = !view.reflections
+    } else {
+      view.reflections = !view.reflections
+      rememberView(waterKey, view.reflections)
+    }
     view.cameraChanged = view.dirty = true
     updateStats()
     if (panel === 'views') render()
@@ -2386,15 +2429,20 @@ function act(command) {
     gridLock = !gridLock
     drawGrid(view, gridLock)
   }
-  if (a === 'ink') view.noInk = !view.noInk
+  if (a === 'ink') {
+    view.noInk = !view.noInk
+    view.dirty = true
+    rememberView(shadingKey, !view.noInk)
+  }
+  if (a === 'performance') {
+    view.lowPower = !view.lowPower
+    view.dirty = true
+    rememberView(performanceKey, view.lowPower)
+  }
   if (a === 'cashlabels') {
     cashLabels.enabled = !cashLabels.enabled
     cashLabels.clear()
-    try {
-      localStorage.setItem(cashKey, cashLabels.enabled ? 'on' : 'off')
-    } catch {
-      // The view preference still works in a storage-restricted browser.
-    }
+    rememberView(cashKey, cashLabels.enabled)
   }
   if (a === 'home') {
     view.cut = false
@@ -2927,7 +2975,6 @@ canvas.onwheel = (e) => {
   view.zoom = clamp(old * factor, 0.5, 3.8)
   let f = 1 - old / view.zoom
   view.pan((e.clientX - innerWidth / 2) * f, (e.clientY - innerHeight / 2) * f)
-  view.cameraUpdate()
   clearGuide()
   preview(e.clientX, e.clientY)
   drawMap()
@@ -3069,7 +3116,7 @@ let last = performance.now(),
   lastTesting = false,
   logEntry = null
 function frame(now) {
-  let dt = Math.min((now - last) * 0.001, 0.25)
+  let dt = clamp((now - last) * 0.001, 0, 0.25)
   last = now
   net.remote = coop.guest
   let elapsed = dt * speed
@@ -3137,6 +3184,11 @@ function frame(now) {
     render(true)
   }
   view.frame(elapsed, now, walkHUD.reduced)
+  if (opening) {
+    opening.remove()
+    opening = null
+  }
+  paintMap(now)
   cashLabels.draw(view, now, walkHUD.reduced)
   sound.update(view, speed)
   requestAnimationFrame(frame)

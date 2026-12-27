@@ -26,7 +26,7 @@ const result = await build({
           throw Error('Game entry point changed. Check the recording hooks.')
         return (
           src
-            .replace('new View(canvas, s)', 'new View(canvas, s, { supersample: true, pixelScale: 2 })')
+            .replace('new View(canvas, s)', 'new View(canvas, s, { supersample: true })')
             .replaceAll('requestAnimationFrame(frame)', 'void 0') +
           '\n' +
           readFileSync('scripts/director.js', 'utf8')
@@ -49,6 +49,7 @@ try {
     if (m.type() === 'error') errors.push(m.text().slice(0, 1400))
   })
   await page.goto(pathToFileURL(screen).href)
+  await page.waitForFunction(() => typeof window.prime === 'function')
   await page.evaluate(async () => {
     await document.fonts.load('40px "Jersey 10"')
     await document.fonts.ready

@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as T from 'three'
+import { View } from '../src/view.js'
+import { SceneryShadows, shadePark } from '../src/shadows.js'
+import { Lake, Reflections } from '../src/water.js'
+
+test('desktop cameras keep full resolution until the player selects a lower budget or pixel mode', () => {
+  const canvas = { style: {} }
+  const view = Object.assign(Object.create(View.prototype), {
+    w: 1920,
+    h: 1080,
+    canvas,
+    noInk: true,
+    renderer: {
+      setSize(width, height) {
+        Object.assign(canvas, { width, height })
+      },
+    },
+  })
+  function pixels(walk) {
+    view.setPixelSize(walk)
+    return [canvas.width, canvas.height, canvas.style.imageRendering]
+  }
+  assert.deepEqual(pixels(false), [1920, 1080, 'auto'])
+  assert.deepEqual(pixels(true), [1920, 1080, 'auto'])
+  view.lowPower = true
+  assert.deepEqual(pixels(true), [1280, 720, 'auto'])
+  view.noInk = false
+  assert.deepEqual(pixels(true), [480, 270, 'pixelated'])
+})
+
+test('stationary scenery shadows are cached separately from moving train shadows', () => {
+  const scene = new T.Scene()
+  const building = new T.Mesh()
+  const train = new T.Mesh()
+  building.castShadow = train.castShadow = true
+  building.userData.staticShadow = true
+  scene.add(building, train)
+  const sun = new T.DirectionalLight()
+  sun.position.set(-22, 35, 11)
+  const shadows = new SceneryShadows(sun)
+  let passes = 0
+  const renderer = {
+    capabilities: { maxTextureSize: 4096 },
+    shadowMap: {},
+    getRenderTarget() {
+      return null
+    },
+    setRenderTarget() {},
+    render(scene, camera) {
+      passes++
+      assert.equal(scene.overrideMaterial, shadows.depth)
+      assert.ok(camera.layers.test(building.layers))
+      assert.ok(!camera.layers.test(train.layers))
+    },
+  }
+  const view = { renderer, scene, sun }
+  shadows.prepare(scene)
+  shadows.update(view, false)
+  assert.equal(scene.overrideMaterial, null)
+  assert.ok(!sun.shadow.camera.layers.test(building.layers))
+  assert.ok(sun.shadow.camera.layers.test(train.layers))
+  train.position.x++
+  shadows.update(view, false)
+  assert.equal(passes, 1)
+  sun.position.set(-30, 19, -15)
+  shadows.update(view, false)
+  shadows.update(view, true)
+  view.lowPower = true
+  shadows.update(view, true)
+  shadows.prepare(scene)
+  shadows.update(view, true)
+  assert.equal(passes, 5)
+  // A change to Three's lighting chunks should fail here before shadows disappear.
+  const shader = { uniforms: {}, fragmentShader: T.ShaderLib.lambert.fragmentShader }
+  shadePark(shader)
+  assert.match(shader.fragmentShader, /parkShadow\( directionalShadowMap/)
+  assert.equal(shader.uniforms.staticDepth.value, shadows.map.depthTexture)
+})
+
+test('reflection visibility uses separate ponds and preserves UVs when cropped', () => {
+  const lake = new Lake()
+  const park = { land: {} }
+  for (const x of [-12, 12]) lake.tile(park, x, 0, 0)
+  const surface = lake.build(new T.Scene())
+  const mirror = new Reflections()
+  const camera = new T.OrthographicCamera(-5, 5, 3, -3, 0.1, 100)
+  camera.position.set(0, 8, 8)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld()
+  assert.equal(mirror.visibleArea(surface, camera), false)
+  camera.position.x = 10
+  camera.updateMatrixWorld()
+  assert.equal(mirror.visibleArea(surface, camera), true)
+  mirror.target.setSize(640, 384)
+  const point = new T.Vector3(12, 0, 0)
+  const original = point.clone().project(camera)
+  assert.ok(mirror.crop(camera))
+  const cropped = point.clone().project(camera)
+  const vp = mirror.target.viewport
+  assert.ok(vp.z < 160 && vp.w < 96)
+  assert.ok(Math.abs(vp.x + ((cropped.x + 1) * vp.z) / 2 - (original.x + 1) * 320) < 1e-6)
+  assert.ok(Math.abs(vp.y + ((cropped.y + 1) * vp.w) / 2 - (original.y + 1) * 192) < 1e-6)
+})

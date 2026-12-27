@@ -16,6 +16,7 @@ import {
   palette,
   fence,
 } from './kit.js'
+import { rideInstances } from './rideInstances.js'
 import { PI, TAU } from './park.js'
 
 function rider(k, x, y, z, i) {
@@ -45,50 +46,74 @@ function planes(b, k, group, anims) {
   pennant(k, 0, 3.142, 0)
   const hub = new T.Group()
   group.add(hub)
-  for (let i = 0; i < 8; i++) {
-    const a = (i * TAU) / 8,
-      pivot = new T.Group(),
-      arm = new T.Group(),
-      plane = new T.Group()
-    hub.add(pivot)
-    pivot.rotation.y = -a
-    pivot.position.y = 1.87
-    pivot.add(arm)
-    const strut = new Kit()
-    strut.box(white, 1.234, 0, 0, 2.48, 0.114, 0.124)
-    strut.beam(steel, V(0.47, -0.29, 0), V(2.276, 0, 0), 0.094)
-    arm.add(strut.mesh(), plane)
-    plane.position.x = 2.45
-    const fuselage = new Kit(),
-      tint = i % 2 ? c : [0xffae13, 0x258ec4, 0x69bd41, 0xf5567b][i / 2]
-    fuselage.blob(tint, 0, 0.08, 0, 0.526, 0.397, 1.5)
-    fuselage.cyl(dark, 0, 0.111, -0.624, 0.198, 0.211, 0.17, 10, PI / 2)
-    fuselage.box(tint, 0, 0.295, 0.557, 0.083, 0.432, 0.268)
-    fuselage.box(white, 0, 0.194, 0.52, 0.865, 0.076, 0.249)
-    rider(fuselage, 0, 0.231, 0.052, i)
-    for (let y of [0.013, 0.52]) {
-      fuselage.box(tint, 0, y, -0.158, 1.539, 0.064, 0.369)
-      for (let x of [-0.585, 0.585]) {
-        fuselage.glow(0.39).box(white, x, y + 0.008, -0.16, 0.129, 0.077, 0.376)
-        fuselage.box(gold, x, 0.26, -0.163, 0.043, 0.529, 0.044)
-      }
-    }
-    plane.add(fuselage.mesh())
-    let prop = new Kit()
-    prop.box(white, 0, 0, 0, 0.061, 0.74, 0.051)
-    prop.blob(gold, 0, 0, 0, 0.149)
-    const blade = prop.mesh()
-    blade.position.set(0, 0.109, -0.756)
-    plane.add(blade)
-    anims.push((t) => {
-      arm.rotation.z = 0.303 * Math.sin(t * 1.62 + 3 * a)
-      plane.rotation.z = -arm.rotation.z + 0.127
-      blade.rotation.z = t * 14
-    })
-    if (i === 0)
-      group.userData.seat = { anchor: plane, eye: V(0, 0.649, -0.197), look: V(0.23, 0.32, -3) }
+  const strut = new Kit(),
+    trim = new Kit(),
+    fuselage = new Kit(),
+    prop = new Kit(),
+    shirts = new Kit(),
+    hair = new Kit()
+  strut.box(white, 1.234, 0, 0, 2.48, 0.114, 0.124)
+  strut.beam(steel, V(0.47, -0.29, 0), V(2.276, 0, 0), 0.094)
+  fuselage.blob(0xffffff, 0, 0.08, 0, 0.526, 0.397, 1.5)
+  fuselage.box(0xffffff, 0, 0.295, 0.557, 0.083, 0.432, 0.268)
+  trim.cyl(dark, 0, 0.111, -0.624, 0.198, 0.211, 0.17, 10, PI / 2)
+  trim.box(white, 0, 0.194, 0.52, 0.865, 0.076, 0.249)
+  shirts.box(0xffffff, 0, 0.231, 0.052, 0.24, 0.276, 0.207)
+  trim.blob(0xffba79, 0, 0.466, 0.052, 0.238)
+  hair.blob(0xffffff, 0, 0.546, 0.052, 0.244, 0.14, 0.231)
+  for (const y of [0.013, 0.52]) {
+    fuselage.box(0xffffff, 0, y, -0.158, 1.539, 0.064, 0.369)
+    for (const x of [-0.585, 0.585]) trim.glow(0.39).box(white, x, y + 0.008, -0.16, 0.129, 0.077, 0.376)
   }
-  anims.push((t) => (hub.rotation.y = t * 0.761))
+  for (const x of [-0.585, 0.585]) trim.box(gold, x, 0.26, -0.163, 0.043, 0.529, 0.044)
+  prop.box(white, 0, 0, 0, 0.061, 0.74, 0.051)
+  prop.blob(gold, 0, 0, 0, 0.149)
+
+  const arms = [],
+    fleet = [],
+    props = [],
+    pivots = []
+  for (let i = 0; i < 8; i++) {
+    pivots.push(new T.Matrix4().makeRotationY((-i * TAU) / 8).setPosition(0, 1.87, 0))
+    arms.push(new T.Object3D())
+    fleet.push(new T.Object3D())
+    props.push(new T.Object3D())
+  }
+  fleet[0].matrixAutoUpdate = false
+  hub.add(fleet[0])
+  group.userData.seat = { anchor: fleet[0], eye: V(0, 0.649, -0.197), look: V(0.23, 0.32, -3) }
+  const bounds = new T.Sphere(V(0, 1.87, 0), 4)
+  const batches = [
+    rideInstances(hub, strut, arms, { bounds }),
+    rideInstances(hub, prop, props, { bounds }),
+    rideInstances(hub, trim, fleet, { bounds }),
+    rideInstances(hub, fuselage, fleet, {
+      bounds,
+      colors: [0xffae13, c, 0x258ec4, c, 0x69bd41, c, 0xf5567b, c],
+    }),
+    rideInstances(hub, shirts, fleet, { bounds, colors: [...palette.slice(2), ...palette.slice(0, 2)] }),
+    rideInstances(hub, hair, fleet, { bounds, colors: [0x362136, 0x66392a] }),
+  ]
+  const blade = new T.Matrix4()
+  let lastTime
+  anims.push((t) => {
+    if (lastTime === t) return
+    lastTime = t
+    hub.rotation.y = t * 0.761
+    blade.makeRotationZ(t * 14).setPosition(0, 0.109, -0.756)
+    for (let i = 0; i < fleet.length; i++) {
+      const angle = 0.303 * Math.sin(t * 1.62 + (3 * i * TAU) / 8)
+      const arm = arms[i].matrix.makeRotationZ(angle).premultiply(pivots[i])
+      // The plane counter-rotates to stay level as its arm rises and dips.
+      const plane = fleet[i].matrix
+        .makeRotationZ(0.127 - angle)
+        .setPosition(2.45, 0, 0)
+        .premultiply(arm)
+      props[i].matrix.multiplyMatrices(plane, blade)
+    }
+    fleet[0].matrixWorldNeedsUpdate = true
+    for (const update of batches) update(true)
+  })
 }
 function lookout(b, k, group, anims) {
   const c = b.color

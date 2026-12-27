@@ -4,6 +4,7 @@ import { once, EventEmitter } from 'node:events'
 import { Coop } from '../src/coop.js'
 import { connect, newPark, step } from '../src/park.js'
 import { rideParty } from '../src/visit.js'
+import { queueEntry } from '../src/operations.js'
 
 // Exercise the real BroadcastChannel transport with independent game states.
 // Only the two browser lifecycle hooks need a substitute under Node.
@@ -109,7 +110,7 @@ test(
     await until(() => rooms.every((r) => r.ready && r.members.length === 8))
     const net = host.h.network()
     const ride = net.rides.find((b) => b.name === 'Firebolt')
-    const [x, z] = ride.access
+    const [x, z] = queueEntry(net, ride)
     for (const r of rooms) r.outing.location({ x, z, yaw: 0.5 }, 500, true)
     await until(() =>
       rooms.every((r) => r.outing.friends.every((f) => f.pose?.x === x && f.pose.z === z)),
@@ -124,8 +125,14 @@ test(
     await until(() => rooms.every((r) => r.h.park().passes?.length === 8))
     ride.running = false
     ride.progress = 0
-    step(host.h.park(), net, 0.1)
-    host.outing.advance(1200)
+    const park = host.h.park()
+    for (let i = 0; i < 600 && park.passes.some((p) => !p.seated); i++) {
+      const before = park.passes.filter((p) => p.seated).length
+      step(park, net, 0.1)
+      host.outing.advance(1100 + i * 100)
+      assert(park.passes.filter((p) => p.seated).length <= before + 1)
+    }
+    assert(park.passes.every((p) => p.seated))
     await until(() => rooms.every((r) => r.h.park().passes.every((p) => p.seated)))
     const pairs = new Set()
     for (const r of rooms) {

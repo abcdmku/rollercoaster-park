@@ -94,10 +94,11 @@ export function transactVisit(s, net, owner, request) {
     }
     s.passes.push(p)
   }
-  const [x, z] = platform(b, index).access
-  Object.assign(p, { target: b.id, board: index, quote: b.price, x, z })
-  if (food) admit(s, p, b, goods[b.type])
-  else joinQueue(s, p, b)
+  Object.assign(p, { target: b.id, board: index, quote: b.price })
+  if (food) {
+    ;[p.x, p.z] = b.access
+    admit(s, p, b, goods[b.type])
+  } else joinQueue(s, p, b, net)
 }
 
 // File saves contain the saving player's visit only. Room snapshots carry all passes.
@@ -168,14 +169,25 @@ export function queueParty(s, net, owners, order) {
   return true
 }
 
-// A row has two camera positions. A third guest in an odd-sized party
-// still rides the same dispatch in the next available row.
+// Reserve the row and side when the first guest boards. A partner may still
+// be walking through the gate, but their arrival shouldn't move the camera.
 export function rideParty(s, me) {
   if (!me?.seated || !me.party) return null
   const riders = s.passes
-    .filter((p) => p.party === me.party && p.seated && p.train === me.train && p.target === me.target)
+    .filter(
+      (p) =>
+        p.party === me.party &&
+        p.target === me.target &&
+        (p.queuing || (p.seated && p.train === me.train)),
+    )
     .sort((a, b) => a.id - b.id)
   const index = riders.indexOf(me)
   if (index < 0 || riders.length < 2) return null
-  return { row: Math.floor(index / 2), side: index % 2 ? 1 : -1, partner: riders[index ^ 1] }
+  const neighbor = riders[index ^ 1]
+  return {
+    row: Math.floor(index / 2),
+    side: index % 2 ? 1 : -1,
+    paired: !!neighbor,
+    partner: neighbor?.seated ? neighbor : undefined,
+  }
 }

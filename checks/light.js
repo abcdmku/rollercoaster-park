@@ -87,6 +87,31 @@ try {
   for (const id of ['camera:true', 'lighting:1'])
     assert(await page.locator('[data-act="' + id + '"]').evaluate((b) => b.classList.contains('on')))
   await capture('quality-panel')
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const expectSize = async (width, height) => {
+    await page.waitForFunction(
+      ([w, h]) => {
+        const canvas = document.querySelector('#park')
+        return (
+          canvas.width === w && canvas.height === h && getComputedStyle(canvas).imageRendering === 'auto'
+        )
+      },
+      [width, height],
+    )
+  }
+  await expectSize(1600, 900)
+  await click('performance')
+  await expectSize(1280, 720)
+  await capture('performance')
+  await page.reload()
+  await expectSize(1280, 720)
+  await click('views')
+  await click('performance')
+  await expectSize(1600, 900)
+  assert(await page.locator('[data-act=reflections]').evaluate((b) => b.classList.contains('on')))
+  await click('walk')
+  await expectSize(1600, 900)
+  await capture('smooth-walk')
   if (errors.length) throw Error(errors.join('\n').slice(0, 2000))
 } finally {
   await browser.close()

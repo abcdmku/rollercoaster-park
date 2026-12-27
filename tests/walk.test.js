@@ -127,8 +127,11 @@ test('follow uses the live guest position on a path, in a queue and while lookin
   guest.line = [4, -2.7]
   guest.queuing = true
   const yaw = p.yaw
+  const { x, z } = p
   trackVisitor(p, guest, net, 0.1, false)
+  assert(Math.hypot(p.x - x, p.z - z) <= 0.56)
+  assert.equal(p.yaw, yaw)
+  for (let i = 0; i < 30; i++) trackVisitor(p, guest, net, 0.1, false)
   assert.equal(p.x, 4)
   assert.equal(p.z, -2.7)
-  assert.equal(p.yaw, yaw)
 })

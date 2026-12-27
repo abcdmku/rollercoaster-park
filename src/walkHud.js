@@ -392,13 +392,16 @@ export class WalkHUD {
     this.treat.hidden = false
     this.treatTimer = setTimeout(() => (this.treat.hidden = true), 2300)
   }
-  refresh(net, p) {
+  refresh(net, p, redraw = true) {
     const s = this.s,
       account = passFor(s, this.owner) || pocket
     const watch = p.watch && s.people.find((g) => g.id === p.watch)
     const person = watch || account
     const friends = this.room.outing.friends
-    drawGuide(this.map, this.paper, p, [...entrances(net), ...counters(net)], true, friends)
+    if (redraw) {
+      drawGuide(this.map, this.paper, p, [...entrances(net), ...counters(net)], true, friends)
+      this.mapAge = 0
+    }
     const stats = [
       person.id,
       person.wallet,
@@ -547,7 +550,13 @@ export class WalkHUD {
     }
     const before = p.trip
     const moved = walkStep(p, net, input, dt, this.reduced)
-    if (moved || dirty || before !== p.trip) this.refresh(net, p)
+    // Keep prompts and interactions immediate, but avoid repainting the tiny
+    // guide for subpixel movement on high refresh rate displays.
+    this.mapAge += dt
+    const moving = moved || dirty
+    if (moving || this.moving || before !== p.trip)
+      this.refresh(net, p, !moving || this.mapAge >= 1 / 30 || before !== p.trip)
+    this.moving = moving
     return moved
   }
 }

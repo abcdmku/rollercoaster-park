@@ -1,4 +1,4 @@
-import { goods, jobs, scenarios, isPath, inPark, cells, connect, key } from './park.js'
+import { goods, jobs, scenarios, isPath, inPark, cells, connect, key, LIMIT } from './park.js'
 import { design, report, validateDesign, belowMap, stationIssue } from './track.js'
 import { trainLimit, count, vehicles, validSeparation, stationHeight } from './blocks.js'
 import { gateChoices } from './build.js'
@@ -244,6 +244,14 @@ export function decodePark(raw) {
     }
   }
   const rides = new Map(s.objects.map((b) => [b.id, b]))
+  const linePoint = (at) =>
+    Array.isArray(at) && at.length === 2 && at.every((n) => num(n) && Math.abs(n) < LIMIT + 1)
+  const validateLine = (p) => {
+    if (p.line !== undefined) valid(linePoint(p.line))
+    if (p.approach !== undefined) valid(!p.pass && p.target && linePoint(p.approach))
+    valid(p.lineMoving === undefined || typeof p.lineMoving === 'boolean')
+    valid(p.lineDistance === undefined || (num(p.lineDistance) && Math.abs(p.lineDistance) <= 50))
+  }
   if (s.passes !== undefined) {
     valid(Array.isArray(s.passes) && s.passes.length <= 8)
     const owners = new Set()
@@ -272,11 +280,12 @@ export function decodePark(raw) {
       p.route = []
       p.u = 0
       delete p.voucher
-      if (p.line !== undefined) valid(Array.isArray(p.line) && p.line.length === 2 && p.line.every(num))
+      validateLine(p)
     }
   }
   for (let p of s.people) {
     valid(p.pass === undefined && p.party === undefined)
+    validateLine(p)
     if (!p.seated || !rides.has(p.target)) delete p.train
     if (p.train !== undefined)
       valid(Number.isInteger(p.train) && p.train >= 0 && p.train < count(rides.get(p.target) || {}))

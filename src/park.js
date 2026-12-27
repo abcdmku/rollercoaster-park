@@ -2,10 +2,13 @@ import { pier, valley, junction } from './scenarios.js'
 import { gameName } from './identity.js'
 import { stationHeight } from './blocks.js'
 import {
-  boardingTrain,
+  compileLines,
   compileOperations,
   joinQueue,
   moveRides,
+  platform,
+  queueApproach,
+  queueEntry,
   ratings,
   patrons,
   unload,
@@ -113,8 +116,9 @@ export const scenarios = {
   free: ['Meadow Park', 'Build on open land with unlimited funds and no deadlines.'],
 }
 export const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
+const parkDay = (s) => Math.floor(s.time / DAY) + (s.mode === 'pine' ? 102 : 60)
 export const dateOf = (s) => {
-  let d = Math.floor(s.time / DAY) + (s.mode === 'pine' ? 102 : 60)
+  const d = parkDay(s)
   return {
     day: d,
     label:
@@ -122,7 +126,7 @@ export const dateOf = (s) => {
   }
 }
 export const weather = (s) => {
-  let d = dateOf(s).day
+  const d = parkDay(s)
   return {
     sky: d % 13 === 1 || d % 13 === 2 ? 'rain' : d % 6 === 2 ? 'cloud' : 'sun',
     temp: Math.round(73 + 6 * Math.sin(d * 0.5)),
@@ -487,6 +491,8 @@ export function connect(s) {
     below = {},
     ports = {},
     queue = [[0, 20]],
+    tiles = [],
+    tileIndex = {},
     walk = [],
     places = [],
     byId = {}
@@ -494,6 +500,8 @@ export function connect(s) {
     let [x, z] = queue[i],
       k = key(x, z)
     if (links[k] || !s.paths[k]) continue
+    tileIndex[k] = tiles.length
+    tiles.push(queue[i])
     links[k] = near(x, z).filter((c) => pathLink(s, x, z, ...c))
     for (let c of links[k]) if (!links[key(...c)]) queue.push(c)
     if (z < 20) walk.push([x, z])
@@ -531,68 +539,74 @@ export function connect(s) {
       if (active(b)) places.push(b)
     }
   }
-  if (!walk.length) walk.push([0, 20])
+  const net = { links, occupied, below, ports, walk, places, byId, tiles, tileIndex, trees: new Map() }
+  compileLines(s, net, goods)
+  // Leave the painted lines clear of idle visitors, including on opening day.
+  net.inLine = new Uint8Array(tiles.length)
+  for (const trail of net.lines.values()) for (const c of trail) net.inLine[tileIndex[key(...c)]] = 1
+  net.walk = walk.filter((c) => !net.inLine[tileIndex[key(...c)]])
+  if (!net.walk.length) net.walk.push([0, 20])
   for (let p of s.people) {
     if (!links[key(p.x, p.z)]) {
+      unload(p)
       p.x = 0
       p.z = 20
-      p.u = 0
-      p.route = []
-      p.target = 0
+      continue
     }
-    if (p.route.some((c) => !links[key(...c)])) {
-      p.route = []
-      p.target = 0
-      p.u = 0
+    if (p.route.some((c) => !links[key(...c)])) unload(p)
+    if (!p.target) continue
+    const b = byId[p.target]
+    if (!b || !active(b) || !platform(b, p.board)?.access) {
+      unload(p)
+      continue
     }
-    if (
-      p.target &&
-      (!active(byId[p.target] || {}) ||
-        key(...(byId[p.target].stops?.[p.board - 1]?.access || byId[p.target].access)) !==
-          key(...(p.route.at(-1) || [p.x, p.z])))
-    ) {
-      p.target = 0
-      p.wait = 0
-      p.served = false
-      p.queuing = false
-      p.route = []
-      p.u = 0
+    if (p.queuing || p.seated || p.served) continue
+    // Old saves targeted the gate. Extending a line can also move the tail
+    // while a guest is walking there. Keep the step already in progress.
+    const to = queueEntry(net, b, p.board)
+    if (key(...to) !== key(...(p.route.at(-1) || [p.x, p.z]))) {
+      const next = p.route[0]
+      p.route = findRoute(net, next || [p.x, p.z], to) || []
+      if (next) p.route.unshift(next)
     }
+    if (p.route.length || p.approach) p.approach = queueApproach(net, b, p.board)
   }
-  const net = { links, occupied, below, ports, walk, places, byId, trees: new Map() }
   compileOperations(s, net, goods)
   net.seating = s.objects
     .filter((b) => b.type === 'bench' || b.type === 'umbrella')
     .flatMap((b) => near(b.x, b.z).filter((c) => links[key(...c)]))
   return net
 }
-// Cache a breadth-first tree for popular destinations. Every visitor can reuse it.
+// Cache one compact breadth-first tree per destination. Walkways expand
+// first so a queue is never a shortcut. Allow crossing one as a last resort
+// in parks where a painted queue is the only link between paths.
 export function findRoute(net, from, to) {
-  let end = key(...to),
-    tree = net.trees.get(end)
+  const start = net.tileIndex[key(...from)],
+    end = net.tileIndex[key(...to)]
+  if (start === undefined || end === undefined) return null
+  if (start === end) return []
+  let tree = net.trees.get(end)
   if (!tree) {
-    tree = { [end]: null }
-    let q = [to]
-    for (let i = 0; i < q.length; i++) {
-      let a = q[i]
-      for (let b of net.links[key(...a)] || []) {
-        let k = key(...b)
-        if (!(k in tree)) {
-          tree[k] = a
-          q.push(b)
+    net.edges ??= net.tiles.map((c) => net.links[key(...c)].map((n) => net.tileIndex[key(...n)]))
+    tree = new Int16Array(net.tiles.length).fill(-1)
+    tree[end] = end
+    const deferred = []
+    for (const queue of [[end], deferred]) {
+      for (const a of queue) {
+        for (const b of net.edges[a]) {
+          if (tree[b] !== -1) continue
+          tree[b] = a
+          if (net.inLine[b]) deferred.push(b)
+          else queue.push(b)
         }
       }
     }
-    if (net.trees.size > 80) net.trees.clear()
+    if (net.trees.size >= 80) net.trees.delete(net.trees.keys().next().value)
     net.trees.set(end, tree)
   }
-  let c = tree[key(...from)]
-  if (c === undefined) return null
+  if (tree[start] === -1) return null
   const route = []
-  while (c) {
-    route.push(c)
-    c = tree[key(...c)]
-  }
+  for (let c = start; c !== end; c = tree[c]) route.push(net.tiles[tree[c]])
   return route
 }
 export function plan(s, p, net, r = Math.random) {
@@ -601,6 +615,7 @@ export function plan(s, p, net, r = Math.random) {
     return
   }
   let to
+  delete p.approach
   p.target = 0
   p.board = 0
   if (p.job) {
@@ -669,16 +684,17 @@ export function plan(s, p, net, r = Math.random) {
       if (score > best) {
         best = score
         p.target = b.id
-        to = b.access
+        to = queueEntry(net, b, 0)
         p.board = 0
         let bestStop = Infinity
         if (b.stops?.length)
           for (const [index, st] of [b, ...b.stops].entries()) {
             if (st.lineCount >= st.lineLimit) continue
-            let d = Math.hypot(p.x - st.access[0], p.z - st.access[1]) + (st.lineCount || 0) * 0.6
+            const entry = queueEntry(net, b, index)
+            let d = Math.hypot(p.x - entry[0], p.z - entry[1]) + (st.lineCount || 0) * 0.6
             if (d < bestStop) {
               bestStop = d
-              to = st.access
+              to = entry
               p.board = index
             }
           }
@@ -695,6 +711,7 @@ export function plan(s, p, net, r = Math.random) {
   }
   if (!to) to = net.walk[Math.floor(r() * net.walk.length)]
   p.route = findRoute(net, [p.x, p.z], to) || []
+  if (p.route.length && p.target) p.approach = queueApproach(net, net.byId[p.target], p.board)
 }
 export function pay(s, n, category) {
   if (s.mode !== 'free') s.cash += n
@@ -836,33 +853,29 @@ function arrive(s, p, net) {
   } else if (p.target) {
     let b = net.byId[p.target],
       g = goods[b?.type]
-    const platform = b?.stops?.[p.board - 1] || b
-    if (b && active(b) && key(...platform.access) === key(p.x, p.z)) {
+    if (b && active(b)) {
+      const stop = platform(b, p.board)
       if (p.wait <= 0 && p.last === b.id && p.served) {
         p.served = false
-        if (b.egress) {
-          p.x = b.egress[0]
-          p.z = b.egress[1]
+        if (stop.egress) {
+          p.x = stop.egress[0]
+          p.z = stop.egress[1]
           p.u = 0
         }
       } else if (g.thrill) {
-        const boarding = boardingTrain(
-          b,
-          p.board || 0,
-          patrons(s).filter((r) => r.seated && r.target === b.id),
-          g,
-        )
-        if (!platform.lineCount && boarding >= 0) {
-          if (admit(s, p, b, g, net)) {
-            p.train = boarding
+        const entry = queueEntry(net, b, p.board)
+        if (p.x !== entry[0] || p.z !== entry[1]) {
+          p.route = findRoute(net, [p.x, p.z], entry) || []
+          if (p.route.length) {
+            p.approach = queueApproach(net, b, p.board)
             return
           }
         } else {
-          if (joinQueue(s, p, b)) return
+          if (joinQueue(s, p, b, net)) return
           p.thought = 'The queue for ' + b.name + ' is full.'
           p.last = b.id
         }
-      } else if (visitors(s, b) < g.seats) {
+      } else if (key(...stop.access) === key(p.x, p.z) && visitors(s, b) < g.seats) {
         if (admit(s, p, b, g, net)) return
       }
     }
@@ -873,9 +886,9 @@ function arrive(s, p, net) {
   plan(s, p, net)
 }
 export function step(s, net, dt) {
-  let previous = dateOf(s).day
+  const previous = parkDay(s)
   s.time += dt
-  let day = dateOf(s).day
+  const day = parkDay(s)
   moveRides(s, net, dt, goods, admit, plan, notice)
   for (const p of s.passes || []) {
     if (p.wait > 0 && !p.seated && (p.wait -= dt) <= 0) unload(p)
@@ -896,14 +909,41 @@ export function step(s, net, dt) {
       arrive(s, p, net)
       continue
     }
-    let c = p.route[0]
-    p.dir = Math.atan2(c[0] - p.x, c[1] - p.z)
-    p.u += dt * (p.job ? 1.13 : (0.74 + (p.seed % 16) * 0.028) * walkSpeed)
+    const c = p.route[0]
+    const end = p.route.length === 1 && p.approach ? p.approach : c
+    p.dir = Math.atan2(end[0] - p.x, end[1] - p.z)
+    const stride = dt * (p.job ? 1.13 : (0.74 + (p.seed % 16) * 0.028) * walkSpeed)
+    if (end === c) p.u += stride
+    else {
+      // Approach the outside edge of the tail, leaving room for whoever
+      // just joined to clear it before stepping into the line.
+      const stop = platform(net.byId[p.target], p.board)
+      const distance = Math.hypot(end[0] - p.x, end[1] - p.z)
+      if (stop.lineCount >= stop.lineLimit) {
+        // The last place was taken mid-stride. Walk back to the path
+        // before selecting a new destination.
+        p.dir += PI
+        p.u = Math.max(0, p.u - stride / distance)
+        if (!p.u) {
+          p.last = p.target
+          plan(s, p, net)
+        }
+        continue
+      }
+      const back = net.queuesBack.get(stop)
+      let limit = 1
+      if (back?.queuing && back.line) {
+        const gap = Math.hypot(end[0] - back.line[0], end[1] - back.line[1])
+        if (gap < 1 / 3) limit -= (1 / 3 - gap) / distance
+      }
+      p.u = Math.max(p.u, Math.min(limit, p.u + stride / distance))
+    }
     if (p.u >= 1) {
       p.u -= 1
       p.x = c[0]
       p.z = c[1]
       p.route.shift()
+      if (p.approach && !p.route.length) arrive(s, p, net)
       if (p.job === 'cleaner' && s.litter.length) {
         const before = s.litter.length
         s.litter = s.litter.filter(
@@ -913,10 +953,18 @@ export function step(s, net, dt) {
       }
     }
   }
-  s.people = s.people.filter((p) => !p.gone)
-  s.guests = s.people.filter((p) => !p.job).length
-  let rides = net.places.filter((b) => goods[b.type].thrill)
-  let capacity = 20 + rides.length * 44 + net.places.length * 3
+  // Preserve arrival order without allocating two crowd arrays every tick.
+  let kept = 0
+  s.guests = 0
+  for (const p of s.people) {
+    if (p.gone) continue
+    if (!p.job) s.guests++
+    if (s.people[kept] !== p) s.people[kept] = p
+    kept++
+  }
+  s.people.length = kept
+  let capacity = 20 + net.places.length * 3
+  for (const b of net.places) if (goods[b.type].thrill) capacity += 44
   s.spawn +=
     (dt *
       clamp((capacity - s.guests) * 0.013 + 0.37, 0.06, 2.8) *
@@ -933,6 +981,7 @@ export function step(s, net, dt) {
   }
   if (!s.open) s.spawn = 0
   if (day !== previous) {
+    const rides = net.places.filter((b) => goods[b.type].thrill)
     dailyManagement(s)
     let scenery = s.objects.filter((b) => goods[b.type].group === 'scenery').length
     let morale = 0

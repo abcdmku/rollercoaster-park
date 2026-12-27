@@ -9,16 +9,124 @@
       body {
         margin: 0;
         overflow: hidden;
+        background: #14183e;
       }
       #park {
         width: 100vw;
         height: 100dvh;
-        image-rendering: pixelated;
         touch-action: none;
+      }
+      /* This shell paints independently of the game bundle and WebGL. */
+      #opening {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        overflow: hidden;
+        pointer-events: none;
+        background: #14183e;
+        color: #fffbd7;
+        text-align: center;
+        font:
+          clamp(18px, 3.7dvh, 64px)/1 'Jersey 10',
+          monospace;
+        text-shadow: 0 0.08em #181537;
+      }
+      #opening img {
+        image-rendering: pixelated;
+      }
+      #opening picture img {
+        position: absolute;
+        left: 50%;
+        height: 100%;
+        min-width: 100%;
+        transform: translateX(-50%);
+      }
+      #opening section {
+        position: absolute;
+        top: 14%;
+        width: 100%;
+      }
+      #opening section img {
+        display: block;
+        width: min(108dvh, 88vw);
+        margin: 0 auto 2.2dvh;
+      }
+      #opening .lights {
+        position: relative;
+        overflow: hidden;
+        height: 0.44em;
+        width: 8em;
+        margin: 0.48em auto 0;
+        background: #403867;
+        box-shadow:
+          0 0 0 0.14em #1a1735,
+          0 0.08em 0 0.2em #88bcf1;
+      }
+      #opening .lights::before,
+      #opening .lights::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+      }
+      #opening .lights::before {
+        width: 25%;
+        background: linear-gradient(#fff9b5 25%, #ffcf3d 25% 75%, #eb8120 75%);
+        animation: opening-lights 0.95s steps(12) infinite alternate;
+      }
+      #opening .lights::after {
+        background: repeating-linear-gradient(90deg, transparent 0 0.42em, #1a1735 0.42em 0.5em);
+      }
+      @keyframes opening-lights {
+        to {
+          transform: translateX(300%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #opening .lights::before {
+          animation: none;
+          width: 100%;
+        }
+      }
+      @media (max-aspect-ratio: 1) {
+        #opening section {
+          top: 24%;
+        }
+        #opening {
+          font-size: clamp(18px, 5.5vw, 42px);
+        }
+      }
+      #opening a {
+        color: inherit;
+        pointer-events: auto;
       }
     </style>
   </head>
   <body>
+    <div id="opening" role="status">
+      <picture>
+        <source media="(max-aspect-ratio: 1)" srcset="/src/loading-portrait.png?inline" />
+        <img src="/src/loading-park.png?inline" alt="" />
+      </picture>
+      <section>
+        <img src="/src/loading-title.png?inline" alt="Rollercoaster Park" />
+        <div>
+          Opening the park
+          <div class="lights"></div>
+        </div>
+      </section>
+    </div>
+    <script>
+      window.addEventListener(
+        'error',
+        (event) => {
+          const status = document.querySelector('#opening section div')
+          if (status && (event.target === window || event.target instanceof HTMLScriptElement)) {
+            status.innerHTML = 'The park couldn’t open. <a href="">Try again</a>'
+          }
+        },
+        { capture: true, once: true },
+      )
+    </script>
     <canvas id="park" aria-label="Rollercoaster Park 3D view"></canvas>
     <div id="ui"></div>
     <script type="module" src="/src/main.js"></script>

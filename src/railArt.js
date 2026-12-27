@@ -1,4 +1,4 @@
-import { Kit, V, white, steel, gold, wood, dark, red, palette } from './kit.js'
+import { T, Kit, V, white, steel, gold, wood, dark, red, palette } from './kit.js'
 import { supportClearance } from './supports.js'
 import { PI } from './park.js'
 
@@ -134,31 +134,33 @@ export function vehicle(family, index, paint) {
       k.box(white, 0, 0.786, 0, 0.959, 0.049, 0.687)
     }
   }
-  return k.mesh()
+  return k
 }
 export function spray(group, boat, runner, animations) {
-  let drops = []
-  for (let i = 0; i < 24; i++) {
-    const k = new Kit()
-    k.blob(i % 3 ? 0xebffff : 0x67d9fa, 0, 0, 0, 0.073, 0.134, 0.071)
-    const m = k.mesh()
-    m.castShadow = false
-    group.add(m)
-    drops.push(m)
-  }
+  const k = new Kit()
+  k.blob(0xffffff, 0, 0, 0, 0.073, 0.134, 0.071)
+  const { geometry, material } = k.mesh()
+  const drops = new T.InstancedMesh(geometry, material, 24)
+  drops.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  drops.receiveShadow = true
+  for (let i = 0; i < drops.count; i++) drops.setColorAt(i, new T.Color(i % 3 ? 0xebffff : 0x67d9fa))
+  group.add(drops)
+  const p = V(),
+    matrix = new T.Matrix4()
   animations.push((t) => {
     const f = runner.frames[Math.floor(runner.u * (runner.frames.length - 1))]
-    for (let i = 0; i < drops.length; i++) {
-      let v = (t * 1.88 + i * 0.247) % 1
-      const drop = drops[i]
-      drop.visible = f.t.y < -0.16 || (runner.splashUntil || 0) > t
-      if (f.t.y < -0.19) runner.splashUntil = t + 0.52
-      if (drop.visible)
-        drop.position
-          .copy(boat.position)
-          .addScaledVector(f.right, (i % 2 ? 1 : -1) * (0.28 + v * 0.68))
-          .addScaledVector(f.t, 0.39 - v)
-          .add(V(0, 0.16 + v * (1 - v) * (2 + (i % 5) * 0.42), 0))
+    if (f.t.y < -0.19) runner.splashUntil = t + 0.52
+    drops.visible = f.t.y < -0.16 || (runner.splashUntil || 0) > t
+    if (!drops.visible) return
+    for (let i = 0; i < drops.count; i++) {
+      const v = (t * 1.88 + i * 0.247) % 1
+      p.copy(boat.position)
+        .addScaledVector(f.right, (i % 2 ? 1 : -1) * (0.28 + v * 0.68))
+        .addScaledVector(f.t, 0.39 - v)
+      p.y += 0.16 + v * (1 - v) * (2 + (i % 5) * 0.42)
+      drops.setMatrixAt(i, matrix.setPosition(p))
     }
+    drops.instanceMatrix.needsUpdate = true
+    drops.computeBoundingSphere()
   })
 }

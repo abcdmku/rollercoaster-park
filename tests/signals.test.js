@@ -113,6 +113,8 @@ test('passengers board two separate trains, and only one group reaches the exit'
     return p
   })
   step(0.1)
+  assert(a.queuing && c.queuing)
+  for (let i = 0; i < 30 && (!a.seated || !c.seated); i++) step(0.1)
   assert.deepEqual([a.train, c.train], [0, 2])
   const copy = roundTrip(s).s
   assert.deepEqual(

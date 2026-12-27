@@ -27,7 +27,7 @@ test('the last single seat cannot split a pair or let someone skip their place',
   assert(queueParty(s, net, pair, order))
   const later = person(s, '', b.access)
   later.target = b.id
-  joinQueue(s, later, b)
+  joinQueue(s, later, b, net)
   step(s, net, 0.1)
   assert.deepEqual(
     s.passes.map((p) => p.position),
@@ -40,8 +40,11 @@ test('the last single seat cannot split a pair or let someone skip their place',
   step(s, net, 0.1)
   assert.equal(s.revenue.rides, sales)
   net.remote = false
-  step(s, net, 0.1)
   const [a, c] = s.passes
+  for (let i = 0; i < 30 && !a.seated; i++) step(s, net, 0.1)
+  assert(a.seated && c.queuing && later.queuing)
+  assert.equal(s.revenue.rides, sales + b.price)
+  for (let i = 0; i < 20 && !c.seated; i++) step(s, net, 0.1)
   assert(a.seated && c.seated && later.queuing)
   assert.equal(a.train, c.train)
   assert.equal(rideParty(s, a).partner, c)
@@ -62,7 +65,7 @@ test('a group shares the underground stop, train, snapshot and next exit but sav
   const { s, net, b, order } = fixture('junction')
   const party = [...pair, 'third']
   assert(queueParty(s, net, party, order))
-  for (let i = 0; i < 700 && !s.passes[0].seated; i++) step(s, net, 0.1)
+  for (let i = 0; i < 700 && s.passes.some((p) => !p.seated); i++) step(s, net, 0.1)
   const saved = decodePark(JSON.stringify(s))
   const [a, c, last] = saved.s.passes
   assert(

@@ -28,7 +28,7 @@ Press **X**, click **Walk** by the calendar, or choose **Red flag → Walk as a 
 
 ### Queue for a ride
 
-Open **Park guide → Rides**, pick a ride or station and choose **Join queue** when you arrive. You share the line with other guests. The display shows your position, elapsed wait and fare. If the line is full, choose **Wait for space** to join once a place opens. **Leave line** or **Esc** cancels the wait for free. **Exit walk** also leaves the line.
+Open **Park guide → Rides** and pick a ride or station. The guide leads you to the back of the line. Choose **Join queue** to walk forward with the other guests. The display shows your position, elapsed wait and fare. If the line is full, choose **Wait for space** to join once a place opens. **Leave line** or **Esc** cancels the wait for free. **Exit walk** also leaves the line.
 
 You board the first available seat at that station and pay when you board. If the fare rises beyond the amount you accepted, you leave the queue without paying. The camera follows your actual train until you get off at the exit. Multi-station lines let you travel across the park. **Esc** ends a ride early without refunding the fare. The **Ride in front** option in park management still gives a free preview.
 
@@ -48,13 +48,13 @@ Use **V** to switch between the isometric building view and a perspective camera
 
 The camera and sun/moon buttons sit beside the calendar on wider screens. **Red flag → View options** has the same controls on small screens. Your lighting and camera are local to this session. They do not affect the simulation or other players. Cutaway uses bright lighting so the underground layout stays legible.
 
-**Pixel shading** in **View options** gives walks, guest following and ride cameras a low-resolution 256-colour look with dithered lighting. Switching it off restores the smooth view. The controls stay at screen resolution either way.
+Desktop play starts with smooth shading at the window's resolution, up to a 2560 × 1440 pixel budget. **View options → Pixel shading** restores the 256-colour look for walks, guest following and ride cameras. Small touchscreens start with pixel shading enabled. The controls stay at screen resolution either way.
 
 For a night tour, try **Signal Bay**. Watch the lighthouse beam cross the water, follow the steam trains or board the Sky Wheel. Pause to compare the same view under all three skies.
 
 **Ride income and costs.** Green numbers rise over a ride when guests pay to board. Guests boarding together share a total. Shop numbers show the sale after stock costs. Red numbers show costs, including construction, servicing and each open attraction's daily share of monthly upkeep. The park rounds the combined daily bill once. These amounts stay hidden in first person, on rides and in unlimited-funds parks. Toggle **Show ride income and costs** in **View options** to hide them on the map too.
 
-**Performance.** Turn off **Water reflections** in View options to skip the extra render pass. Water still ripples. The most common water elevation reflects the park and other levels use sky colours. Shadows move in sync with rides and can reuse the last frame while the park is paused.
+If the game runs slowly, choose **View options → Performance mode**. It limits the 3D view to a 1280 × 720 pixel budget, reduces shadow detail and skips reflections, antialiasing and glow. In normal mode you can switch **Water reflections** off separately. The game remembers these choices and your pixel shading preference on this device.
 
 ## Run the railway at Signal Bay
 
@@ -72,7 +72,7 @@ Press **P** or tap **Friends** while walking. Choose **Host this park** and give
 
 - Choose **Walk with friends** or **Back to walk**. Each walker wears a coloured cap and a name tag. The dots on the park guide match the players' colours. Open **Friends** to chat, **Meet** on a path near another walker or **Follow** them through the park. Steer to take over again.
 - At a ride entrance choose **Ride together**. You can use **M** to find the specific ride and station. The invitation shows the fare per person. Friends choose **Join & walk** to head there automatically. If you stop on the way, **Go to gate** restarts the walk.
-- When everyone you want has accepted, choose **Queue together**. The group waits for everyone to arrive and for enough space in the same line. The host controls the clock. The group boards the first train with enough free seats at that station. Each rider pays once on boarding. You can leave the line for free until then.
+- When everyone you want has accepted, choose **Queue together**. The group waits for everyone to arrive and for enough space in the same line. The host controls the clock. The first train with enough room reserves seats for the group. Friends walk through the gate one at a time and pay as they board. You can leave the line for free until then.
 - Use **Look at** to turn to your seatmate and **Look ahead** to turn back. Larger groups ride in pairs where seats are available. If the group has an odd number of people, the last person rides without a seatmate. Everyone who stays aboard gets off at the same stop.
 
 A room can have one open invitation at a time. It expires after three minutes. Groups are limited to eight players and the capacity of the line and train. You can still use **E** to queue on your own when you haven't joined a group. File saves keep only your own visit. Walking positions and invitations are temporary.
@@ -219,6 +219,8 @@ Use **Export file** to keep an independent copy or move a park between browsers.
 ## Development
 
 Install dependencies with `npm ci`, then run `npm run dev`. Use `npm run build` to create a static site and the self-contained HTML file. Run `npm test` for simulation, construction, walking and save checks. To run the browser checks, install Chromium with `npx playwright install chromium` and run `npm run playtest`.
+
+After a build, `npm run benchmark` measures frame times, draw calls and triangles for a 1920 × 1080 park overview, a pan and a walking view in Chromium. Use `npm run benchmark -- --low-power` to test Performance mode. Compare runs on the same machine with other graphics applications idle.
 
 Every push to `main` runs the tests, builds the app and publishes `dist` to GitHub Pages. The WebSocket server runs separately. To check the deployed game, run `node checks/weather.js https://abcdmku.github.io/rollercoaster-park/` and `node checks/riders.js https://abcdmku.github.io/rollercoaster-park/`.
 

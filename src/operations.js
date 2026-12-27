@@ -1,4 +1,5 @@
 import { familyOf } from './families.js'
+import { advanceInLine, approach, leaveLine, poseInLine, queueTrail } from './queue.js'
 
 const profiles = new WeakMap()
 export const onRails = (b) => ['custom', 'junior', 'rocket'].includes(b.type)
@@ -23,14 +24,16 @@ export const seatsPerTrain = (b, g) =>
         ? carCount(b) * 2
         : g.seats
 export const capacity = (b, g) => seatsPerTrain(b, g) * count(b)
-export function boardingTrain(b, index, aboard, g, size = 1) {
+export function boardingTrain(b, index, aboard, g, size = 1, reserved) {
   const seats = seatsPerTrain(b, g)
-  return vehicles(b).findIndex(
-    (t, i) =>
-      !t.running &&
-      (t.dock || 0) === index &&
-      aboard.filter((p) => (p.train || 0) === i).length + size <= seats,
-  )
+  for (let i = 0; i < count(b); i++) {
+    const t = i ? b.extraTrains[i - 1] : b
+    if ((reserved !== undefined && i !== reserved) || t.running || (t.dock || 0) !== index) continue
+    let required = size
+    for (const p of aboard) if ((p.train || 0) === i) required++
+    if (required <= seats) return i
+  }
+  return -1
 }
 export const pace = (b) => [0.8, 1, 1.2][b.pace ?? 1]
 export function ratings(b, g) {
@@ -85,38 +88,34 @@ export function resetRide(b, testing = false) {
     b.maxSpeed = 0
   }
 }
-function queueTrail(s, net, b) {
-  if (!b.access) return []
-  let tiles = [b.access],
-    seen = new Set([b.access.join(',')])
-  // Trace the painted line out from the boarding gate. Stop before the exit.
-  while (tiles.length < 40) {
-    const tail = tiles.at(-1).join(',')
-    let next = (net.links[tail] || []).find((c) => {
-      let k = c.join(',')
-      return s.paths[k] === 'queue' && !seen.has(k) && !net.ports[k]
-    })
-    if (!next) break
-    tiles.push(next)
-    seen.add(next.join(','))
-  }
-  return tiles
-}
 // People walking the park and player passes share seats and queue positions.
 // Passes have no AI, route planning or effect on attendance.
 export const patrons = (s) => (s.passes?.length ? s.people.concat(s.passes) : s.people)
 export const platform = (b, index) => (index ? b?.stops?.[index - 1] : b)
+const lineKey = (b, index) => (index ? b.id + '-' + index : b.id)
+export const queueTiles = (net, b, index) => net.lines.get(lineKey(b, index))
+export const queueEntry = (net, b, index) =>
+  queueTiles(net, b, index)?.at(-1) || platform(b, index)?.access
+export const queueApproach = (net, b, index) => net.approaches.get(platform(b, index))
 
-export function compileOperations(s, net, goods) {
+export function compileLines(s, net, goods) {
   net.rides = s.objects.filter((b) => goods[b.type].thrill)
   net.lines = new Map()
+  net.approaches = new Map()
+  net.queuesBack = new Map()
+  const claimed = new Set(net.rides.map((b) => b.access?.join(',')))
   for (let b of net.rides) {
     b.waiting = 0
     b.queueLimit = 0
     if ((b.dock || 0) > (b.stops?.length || 0)) b.dock = 0
     for (const [i, stop] of [b, ...(b.stops || [])].entries()) {
-      const line = queueTrail(s, net, stop)
-      net.lines.set(i ? b.id + '-' + i : b.id, line)
+      const line = queueTrail(s, net, stop, claimed)
+      net.lines.set(lineKey(b, i), line)
+      if (line.length) {
+        const pose = { lineDistance: line.length - 1 + approach }
+        poseInLine(pose, line, stop)
+        net.approaches.set(stop, pose.line)
+      }
       stop.lineCount = 0
       stop.lineLimit = Math.max(3, line.length * 3)
       b.queueLimit += stop.lineLimit
@@ -125,6 +124,11 @@ export function compileOperations(s, net, goods) {
       if (count(b) === 1) b.running = false
     }
   }
+}
+const queueOrder = (a, b) => a.joined - b.joined || a.position - b.position || a.id - b.id
+export function compileOperations(s, net, goods) {
+  if (!net.lines) compileLines(s, net, goods)
+  const waiting = []
   for (const p of patrons(s)) {
     const target = net.byId[p.target]
     if (p.pass) {
@@ -142,36 +146,62 @@ export function compileOperations(s, net, goods) {
         continue
       }
       ;[p.x, p.z] = st.access
-    } else delete p.line
-    if (!p.target || !net.byId[p.target]?.open) {
-      p.queuing = false
+    }
+    if (!target?.open) {
+      leaveLine(p)
       p.seated = false
       delete p.train
-    }
+    } else if (p.queuing) waiting.push(p)
+  }
+  // Legacy saves record a place, but no walking distance. Rebuild the queue
+  // in arrival order and release the excess if a path was just shortened.
+  for (const p of waiting.sort(queueOrder)) {
     const ride = net.byId[p.target]
-    if (p.queuing && ride) {
-      ride.waiting++
-      const st = ride.stops?.[p.board - 1] || ride
-      st.lineCount++
+    const st = platform(ride, p.board)
+    const trail = queueTiles(net, ride, p.board)
+    if (!trail?.length || st.lineCount >= st.lineLimit) {
+      unload(p)
+      if (trail?.length && !net.links[p.x + ',' + p.z]) [p.x, p.z] = trail.at(-1)
+      continue
     }
+    ride.waiting++
+    p.position = ++st.lineCount
+    net.queuesBack.set(st, p)
+    ;[p.x, p.z] = st.access
+    poseInLine(p, trail, st)
   }
 }
-export function joinQueue(s, p, b) {
+export function joinQueue(s, p, b, net) {
   const stop = b.stops?.[p.board - 1] || b
-  if (stop.lineCount >= stop.lineLimit) return false
+  if (!stop.access || stop.lineCount >= stop.lineLimit) return false
+  const trail = net && queueTiles(net, b, p.board)
   stop.lineCount++
   p.queuing = true
   p.joined = s.time
   p.position = stop.lineCount
+  p.lineDistance = trail ? trail.length - 1 + (p.approach || p.pass ? approach : 0) : 0
+  delete p.approach
+  p.lineMoving = false
+  ;[p.x, p.z] = stop.access
+  if (trail) {
+    poseInLine(p, trail, stop)
+    net.queuesBack.set(stop, p)
+  }
   b.waiting = (b.waiting || 0) + 1
   p.thought = 'Waiting in line for ' + b.name + '.'
   return true
 }
 export function unload(p, b) {
+  if (p.queuing) {
+    // Someone leaving a line returns to the path where they were standing.
+    if (p.line && p.lineDistance >= 0) {
+      p.x = Math.round(p.line[0])
+      p.z = Math.round(p.line[1])
+    }
+  } else if (b?.egress) [p.x, p.z] = b.egress
   delete p.party
-  delete p.line
-  delete p.position
-  p.queuing = false
+  delete p.approach
+  leaveLine(p)
   p.wait = 0
   delete p.train
   p.seated = false
@@ -179,112 +209,109 @@ export function unload(p, b) {
   p.target = 0
   p.route = []
   p.u = 0
-  if (b?.egress) [p.x, p.z] = b.egress
+}
+// One station, one file. Each patron follows the person physically ahead of
+// them, even when several numbered places become free in the same tick.
+function serveLine(s, net, b, index, line, aboard, g, dt, admit, plan) {
+  const stop = platform(b, index)
+  const trail = queueTiles(net, b, index)
+  line.sort(queueOrder)
+  let ahead
+  let entering = -1
+  for (const p of line) {
+    if (!p.queuing) continue
+    const delay = s.time - p.joined
+    if (!p.pass && delay > 40 + (p.seed % 36)) {
+      unload(p)
+      p.last = b.id
+      p.happy = Math.max(0, p.happy - 6)
+      plan(s, p, net)
+      p.thought = 'I gave up waiting for ' + b.name + '.'
+      continue
+    }
+    if (p.pass && b.price > Math.min(p.quote, p.wallet)) {
+      if (p.party) {
+        for (const r of line) if (r !== p && r.party === p.party) unload(r)
+      }
+      unload(p)
+      continue
+    }
+    // Only the head of this station's queue can use the gate. Check room
+    // for the whole party first, then let each member walk in separately.
+    // Multiplayer guests wait for the host's ticket confirmation.
+    let boarding = -1
+    if (!ahead && entering < 0) {
+      if (p.party) {
+        const party = line.filter((r) => r.queuing && r.party === p.party)
+        if (party.length > seatsPerTrain(b, g)) {
+          for (const r of party) unload(r)
+          continue
+        }
+        const reserved = aboard.find((r) => r.party === p.party)?.train
+        boarding = boardingTrain(b, index, aboard, g, party.length, reserved)
+      } else boarding = boardingTrain(b, index, aboard, g)
+    }
+    const through = advanceInLine(p, trail, stop, ahead, boarding >= 0, dt)
+    if (boarding >= 0 && p.lineDistance <= 0.45) entering = boarding
+    if (through && !(p.party && net.remote)) {
+      leaveLine(p)
+      if (admit(s, p, b, g, net)) {
+        p.train = boarding
+        aboard.push(p)
+        b.lastWait = delay
+      } else plan(s, p, net)
+      continue
+    }
+    p.position = ++stop.lineCount
+    ahead = p
+  }
+  if (ahead) net.queuesBack.set(stop, ahead)
+  // Keep a train at the platform during the actual walk through the gate.
+  // A guest still at the far end of a long path needn't delay a dispatch.
+  return entering
 }
 export function moveRides(s, net, dt, goods, admit, plan, notice) {
   const groups = new Map()
+  net.queuesBack.clear()
   for (const p of patrons(s)) {
     if (!p.seated && !p.queuing) continue
     const b = net.byId[p.target]
     if (!b?.open || b.testing || b.broken || !b.access || (!s.open && p.queuing)) {
-      unload(p, b?.stops?.[p.board - 1] || b)
-      p.queuing = false
-      delete p.line
+      unload(p, platform(b, p.board))
       plan(s, p, net)
       continue
     }
-    if (!groups.has(b)) groups.set(b, { line: [], aboard: [] })
+    if (!groups.has(b)) groups.set(b, { queues: [], aboard: [] })
     const group = groups.get(b)
-    if (p.queuing) group.line.push(p)
-    else group.aboard.push(p)
+    if (p.queuing) {
+      const queue = (group.queues[p.board || 0] ??= [])
+      queue.push(p)
+    } else group.aboard.push(p)
   }
   for (const b of net.rides) {
     const g = goods[b.type],
-      { line, aboard } = groups.get(b) || { line: [], aboard: [] }
-    b.waiting = line.length
+      { queues, aboard } = groups.get(b) || { queues: [], aboard: [] }
+    b.waiting = 0
     const stations = [b, ...(b.stops || [])]
-    for (const st of stations) st.lineCount = 0
+    const boarding = []
+    for (let i = 0; i < stations.length; i++) {
+      const stop = stations[i]
+      stop.lineCount = 0
+      if (queues[i]) {
+        const train = serveLine(s, net, b, i, queues[i], aboard, g, dt, admit, plan)
+        if (train >= 0) boarding[train] = true
+        b.waiting += stop.lineCount
+      }
+    }
     if (!(b.testing || (b.open && b.access && !b.broken))) continue
     const seats = seatsPerTrain(b, g)
-    if (line.length) {
-      // Keep parties contiguous even when several visitors joined on a paused tick.
-      line.sort((x, y) => x.joined - y.joined || (x.party || x.id) - (y.party || y.id) || x.id - y.id)
-      const held = new Set()
-      const boarded = new Set()
-      let total = 0
-      for (const p of line) {
-        if (boarded.has(p)) continue
-        const delay = s.time - p.joined
-        if (!p.pass && delay > 40 + (p.seed % 36)) {
-          p.queuing = false
-          p.last = b.id
-          p.happy = Math.max(0, p.happy - 6)
-          delete p.line
-          plan(s, p, net)
-          p.thought = 'I gave up waiting for ' + b.name + '.'
-          continue
-        }
-        const idx = p.board || 0,
-          st = stations[idx] || b
-        const trail = net.lines.get(idx ? b.id + '-' + idx : b.id) || net.lines.get(b.id)
-        if (!held.has(idx)) {
-          const batch = p.party ? line.filter((r) => r.party === p.party && r.board === idx) : [p]
-          if (
-            p.party &&
-            (batch.length > seats || batch.some((r) => b.price > Math.min(r.quote, r.wallet)))
-          ) {
-            for (const r of batch) {
-              unload(r)
-              boarded.add(r)
-            }
-            continue
-          }
-          // Only the host commits multiplayer tickets. Other stations stay independent.
-          const boarding = p.party && net.remote ? -1 : boardingTrain(b, idx, aboard, g, batch.length)
-          if (boarding >= 0) {
-            for (const rider of batch) {
-              rider.queuing = false
-              delete rider.line
-              delete rider.position
-              if (admit(s, rider, b, g, net)) {
-                rider.train = boarding
-                aboard.push(rider)
-                b.lastWait = delay
-              } else plan(s, rider, net)
-              if (p.party) boarded.add(rider)
-            }
-            continue
-          }
-          // Don't let someone farther back take the last seat in front of a waiting party.
-          held.add(idx)
-        }
-        const index = st.lineCount++
-        p.position = index + 1
-        const tile = trail[Math.min(trail.length - 1, Math.floor(index / 3))]
-        const next = trail[Math.floor(index / 3) + 1]
-        const prev = trail[Math.floor(index / 3) - 1]
-        const dx = next ? next[0] - tile[0] : prev ? tile[0] - prev[0] : 0,
-          dz = next ? next[1] - tile[1] : prev ? tile[1] - prev[1] : 0
-        // Stagger friends across the line so the camera behind can see the gate.
-        const side = p.party ? (index % 2 ? 0.19 : -0.19) : 0
-        const along = ((index % 3) - 1) * 0.3
-        p.line = [
-          tile[0] + (next ? along * dx - side * dz : along),
-          tile[1] + (next ? along * dz + side * dx : side),
-        ]
-        p.dir =
-          dx || dz ? Math.atan2(-dx, -dz) : Math.PI - (((st.ports?.in?.[2] ?? 1) - 1) * Math.PI) / 2
-        total++
-      }
-      b.waiting = total
-    }
     const fleet = vehicles(b),
       profile = profiles.get(b)
     // Fixed layouts use their installed signals only in multi-train mode.
     const lines = b.blueprint || fleet.length > 1 ? markers(b) : [{ station: 0, u: 0 }]
     if (b.testing) b.runSeconds = (b.runSeconds || 0) + dt
     for (const [index, t] of fleet.entries()) {
-      const riders = aboard.filter((p) => (p.train || 0) === index)
+      const riders = fleet.length === 1 ? aboard : aboard.filter((p) => (p.train || 0) === index)
       const u = t.progress || 0
       const here = lines.findIndex((m) => m.u === u)
       const locked = here >= 0 && fleet.length > 1 && !clearAhead(b, here, t)
@@ -292,6 +319,7 @@ export function moveRides(s, net, dt, goods, admit, plan, notice) {
       if (!t.running && !b.testing) {
         t.loading = (t.loading || 0) + dt
         if (
+          boarding[index] ||
           t.loading < 1.25 ||
           (t.loading < (b.maxWait ?? 3) && riders.length < Math.max(1, seats * (b.minLoad ?? 0)))
         )

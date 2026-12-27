@@ -97,6 +97,8 @@ test('slope transitions, launch, loop, return track and two ports survive reload
   let p = person(s, '', [0, 11])
   p.target = coaster.id
   step(s, n, 0.1)
+  assert(p.queuing && !p.seated)
+  for (let i = 0; i < 20 && !p.seated; i++) step(s, n, 0.1)
   assert.equal(p.wait, goods.custom.time)
   p.wait = 0.01
   step(s, n, 0.1)

@@ -24,6 +24,8 @@ import { Lake } from './water.js'
 // Group little clusters of lighter and darker leaves in local model space.
 import { surface } from './lighting.js'
 const foliage = surface(lit.clone(), 'foliage')
+// Trunks and crowns are closed solids. Their far sides are always hidden.
+foliage.side = T.FrontSide
 const lightLeaves = foliage.onBeforeCompile
 foliage.onBeforeCompile = (shader) => {
   lightLeaves(shader)
@@ -53,12 +55,74 @@ foliage.onBeforeCompile = (shader) => {
 }
 import { paving, tileUV } from './paving.js'
 import { basement, excavations, passage } from './underground.js'
+
+// During construction the game state is edited in place. Compare only the
+// inputs that affect each layer and detach reusable meshes before disposal.
+const scenery = new WeakMap()
+export function retainScenery(s, world) {
+  const tunnels = [],
+    props = []
+  for (const b of s.objects) {
+    if (b.blueprint) tunnels.push([b.foot, b.clearance, b.buried])
+    if (goods[b.type].group === 'scenery') props.push([b.id, b.type, b.x, b.z, b.rot])
+  }
+  const layers = [
+    { draw: landscape, key: JSON.stringify([s.land, s.paths, s.decks, tunnels]) },
+    { draw: decorations, key: JSON.stringify([s.land, props]) },
+  ]
+  const old = scenery.get(world)
+  if (old) {
+    restoreTrees({ world })
+    for (const [i, layer] of layers.entries()) {
+      if (old[i].key !== layer.key) continue
+      layers[i] = old[i]
+      world.remove(...old[i].meshes)
+    }
+  }
+  return layers
+}
+export function buildScenery(s, world, anims, layers = retainScenery(s)) {
+  for (const layer of layers) {
+    if (layer.meshes) {
+      world.add(...layer.meshes)
+      anims.push(...layer.anims)
+      if (layer.forest) forests.set(world, layer.forest)
+    } else {
+      const start = world.children.length,
+        first = anims.length
+      layer.lake = layer.draw(s, world, anims)
+      layer.meshes = world.children.slice(start)
+      layer.anims = anims.slice(first)
+      layer.forest = forests.get(world)
+    }
+  }
+  scenery.set(world, layers)
+  return layers[0].lake
+}
+
+// Let each camera cull whole sections of paving trim, shoreline, flowers
+// and props. Keep related details in a single draw per section.
+function section(groups, x, z) {
+  const id = Math.floor(x / 16) * 16 + Math.floor(z / 16)
+  if (!groups.has(id)) groups.set(id, new Kit())
+  return groups.get(id)
+}
+function addScenery(scene, groups) {
+  for (const k of groups.values()) {
+    if (!k.vertices) continue
+    const mesh = k.mesh()
+    mesh.matrixAutoUpdate = false
+    mesh.userData.staticShadow = true
+    scene.add(mesh)
+  }
+}
+
 export function landscape(s, scene, anims) {
   const uv = []
   const holes = excavations(s),
     sub = new Kit()
   let land = new Kit(),
-    detail = new Kit(),
+    sections = new Map(),
     lake = new Lake(),
     rand = rng(278)
   const grass = [0x80c450, 0x7bc34c, 0x80c850, 0x7dca4a, 0x80c549, 0x79c248]
@@ -83,7 +147,8 @@ export function landscape(s, scene, anims) {
         h - 0.05,
         ...edges.map((a) => height(s, ...a) - (ground(s, ...a).kind === 'water' ? 0.18 : 0)),
       )
-      const start = land.p.length
+      const detail = section(sections, x, z)
+      const start = land.vertices * 3
       if (holes.has(i)) {
         land.box(0x382e37, x, h - 2.5, z, 1, 0.12, 1)
         for (let [a, b] of edges)
@@ -206,7 +271,7 @@ export function landscape(s, scene, anims) {
         } else trestle(detail, x, z, deck, color, h, s)
         continue
       }
-      const pavingStart = land.p.length
+      const pavingStart = land.vertices * 3
       land.box(plank ? wood : 0xc18b59, x, h / 2 + y / 2 + 0.014, z, 1, y - h + 0.064, 1)
       land.box(color, x, y + 0.058, z, 0.995, 0.036, 0.995)
       tileUV(land, uv, pavingStart, x, z, path)
@@ -274,11 +339,12 @@ export function landscape(s, scene, anims) {
     }
   land.face(0x73a340, V(-180, -12, -180), V(-180, -12, 180), V(180, -12, 180), V(180, -12, -180))
   let g = land.mesh(paving)
-  while (uv.length < (land.p.length / 3) * 2) uv.push(0.25, 0.25)
+  while (uv.length < land.vertices * 2) uv.push(0.25, 0.25)
   g.geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.castShadow = false
   g.userData.noMirror = true
-  scene.add(g, detail.mesh())
+  scene.add(g)
+  addScenery(scene, sections)
   basement(scene, s, sub)
   return lake.build(scene)
 }
@@ -583,7 +649,7 @@ export function fountain(k) {
     }
 }
 export function decorations(s, scene, anims) {
-  let k = new Kit(),
+  let sections = new Map(),
     drops = new Kit(),
     r = rng(513),
     groups = {},
@@ -611,7 +677,7 @@ export function decorations(s, scene, anims) {
       random = rng(b.id * 137)
     if (trees.includes(type)) plant(x, y, z, type, b.id % 4, 0.67 + random() * 0.57)
     else {
-      k.at(x, y, z, (b.rot * PI) / 2)
+      const k = section(sections, x, z).at(x, y, z, (b.rot * PI) / 2)
       if (type === 'lighthouse') beacon(scene, anims, x, y, z)
       if (type === 'sailboat') {
         const vessel = new Kit()
@@ -645,21 +711,30 @@ export function decorations(s, scene, anims) {
     if (near(x, z).every((p) => ground(s, ...p).kind === 'water')) continue
     for (let a = x - 7; a <= x + 7; a++) for (let b = z - 7; b <= z + 7; b++) coastal.add(key(a, b))
   }
+  const batches = []
+  forests.set(scene, batches)
   for (let { geo, matrices } of Object.values(groups)) {
     for (const m of matrices)
       m.nearLake = coastal.has(key(Math.round(m.elements[12]), Math.round(m.elements[14])))
     matrices.sort((a, b) => Number(b.nearLake) - Number(a.nearLake))
     let mesh = new T.InstancedMesh(geo, foliage, matrices.length)
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     matrices.forEach((m, i) => mesh.setMatrixAt(i, m))
     mesh.userData.forest = matrices
     mesh.userData.reflectedCount = matrices.filter((m) => m.nearLake).length
+    mesh.userData.staticShadow = true
+    mesh.matrixAutoUpdate = false
     mesh.frustumCulled = false
     mesh.castShadow = mesh.receiveShadow = true
+    geo.computeBoundingSphere()
+    const all = mesh.instanceMatrix.array
+    batches.push({ mesh, all, visible: new Float32Array(all.length) })
     scene.add(mesh)
   }
   let f = drops.mesh()
   anims.push((t) => (f.position.y = 0.075 * Math.sin(t * 6)))
-  scene.add(k.mesh(), f)
+  addScenery(scene, sections)
+  scene.add(f)
   let blobs = new T.InstancedMesh(disc, shadeMaterial, shadows.length)
   blobs.userData.noMirror = true
   shadows.forEach(([x, y, z, size], i) =>
@@ -667,6 +742,47 @@ export function decorations(s, scene, anims) {
   )
   scene.add(blobs)
 }
+
+// One instanced draw per tree model. The main camera only needs trees in
+// its frustum, but the shadow, rain and reflection cameras each need their
+// own view of the full forest. Retain the original shoreline-first ordering.
+const forests = new WeakMap()
+const projection = new T.Matrix4(),
+  transform = new T.Matrix4(),
+  frustum = new T.Frustum(),
+  bounds = new T.Sphere()
+export function restoreTrees({ world }) {
+  const batches = forests.get(world)
+  if (!batches) return
+  for (const b of batches) {
+    const { mesh, all } = b
+    if (mesh.instanceMatrix.array === all) continue
+    mesh.instanceMatrix.array = all
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.count = b.count
+  }
+}
+export function optimizeTrees({ world, camera }) {
+  const batches = forests.get(world)
+  if (!batches) return
+  projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+  frustum.setFromProjectionMatrix(projection)
+  for (const b of batches) {
+    const { mesh, all, visible } = b
+    b.count = mesh.count
+    let count = 0
+    for (let i = 0; i < b.count; i++) {
+      transform.fromArray(all, i * 16)
+      bounds.copy(mesh.geometry.boundingSphere).applyMatrix4(transform)
+      if (frustum.intersectsSphere(bounds)) transform.toArray(visible, count++ * 16)
+    }
+    if (count === b.count) continue
+    mesh.instanceMatrix.array = visible
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.count = count
+  }
+}
+
 export const disc = new T.CircleGeometry(0.5, 10).rotateX(-PI / 2)
 export const shadeMaterial = new T.MeshBasicMaterial({
   color: 0x183725,

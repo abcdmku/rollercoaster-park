@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { goods, weather } from './park.js'
 import { rainfall, rippleShader } from './rain.js'
+import { shadePark } from './shadows.js'
 
 // One small, world-aligned light field instead of hundreds of point lights.
 // RGB stores the local tint and falloff, alpha stores ground contact shade.
@@ -161,6 +162,7 @@ export function surface(material, finish = 'paint') {
   material.defaultAttributeValues = { bulb: [0], guestOpacity: [1] }
   material.customProgramCacheKey = () => finish
   material.onBeforeCompile = (shader) => {
+    shadePark(shader)
     Object.assign(shader.uniforms, atmosphere)
     const varyings = 'varying vec3 parkPos; varying float glowPower; varying float visitorAlpha;\n'
     shader.vertexShader =

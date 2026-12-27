@@ -18,12 +18,15 @@ import {
   palette,
   balloon,
 } from './kit.js'
-import { goods, height, PI, TAU, active } from './park.js'
+import { goods, height, pathY, PI, TAU } from './park.js'
+import { booth, lift } from './site.js'
+import { stationHeight } from './blocks.js'
 import { boardwalk, sunWheel, deck, rigging } from './midway.js'
 import { portrait } from './people.js'
 import { gameName } from './identity.js'
 import { fairground } from './fairground.js'
 import { coaster } from './coaster.js'
+import { rideInstances } from './rideInstances.js'
 function wheel(b, k, group, anims) {
   let c = b.color,
     h = 4.48,
@@ -56,9 +59,8 @@ function wheel(b, k, group, anims) {
     sunWheel(support, c, h, s)
   }
   support.cyl(steel, 0, h, 0, 0.225, 1.47, 0.225, 12, PI / 2)
-  stand.add(support.mesh())
-  let rim = new Kit(),
-    seats = []
+  stand.add(structure(support))
+  let rim = new Kit()
   function p(j, rad, z) {
     let a = (j * TAU) / n
     return V(Math.cos(a) * rad, Math.sin(a) * rad, z)
@@ -94,68 +96,90 @@ function wheel(b, k, group, anims) {
       rim.glow().blob(white, pos.x, pos.y, pos.z + sign * 0.057, 0.113)
     }
     rim.beam(steel, p(i, r, -0.625), p(i, r, cabinZ - 0.38), 0.1, 0.1, true)
-    let cab = new Kit(),
-      co = [red, gold, 0x18bb7c, 0xff5a9a, 0xff7b08, 0x2c8af1, 0x15cbb8, 0xff3c28][i % 8]
-    cab.cyl(steel, 0, 0, -0.396, 0.092, 0.088, 0.092, 10, PI / 2)
-    cab.box(dark, 0, -0.029, -0.388, 0.085, 0.47, 0.083)
-    // Build a hollow tub, with a rolled lip and a padded seat inside.
-    function band(paint, r0, y0, r1, y1) {
-      const at = (j, r, y) => V(r * Math.sin((j * TAU) / 10), y, r * Math.cos((j * TAU) / 10))
-      for (let j = 0; j < 10; j++)
-        cab.face(paint, at(j, r0, y0), at(j + 1, r0, y0), at(j + 1, r1, y1), at(j, r1, y1))
-    }
-    band(co, 0.348, -0.562, 0.453, -0.199)
-    band(0xffecaa, 0.441, -0.27, 0.459, -0.218)
-    band(shade(co, 0.65), 0.453, -0.199, 0.421, -0.199)
-    band(shade(co, 0.8), 0.421, -0.199, 0.335, -0.5)
-    cab.box(dark, 0, -0.335, 0.117, 0.54, 0.067, 0.26)
-    cab.box(shade(co, 0.57), 0, -0.225, 0.015, 0.55, 0.22, 0.072)
-    const riders = new Kit()
-    cab.cyl(shade(co, 0.46), 0, -0.57, 0, 0.244, 0.093, 0.346, 10)
-    cab.cyl(gold, 0, -0.516, 0, 0.361, 0.04, 0.376, 10)
-    cab.cyl(co, 0, 0.252, 0, 0.519, 0.179, 0.21, 10)
-    cab.cyl(white, 0, 0.168, 0, 0.504, 0.072, 0.504, 10)
-    cab.cyl(gold, 0, 0.336, 0, 0.133, 0.064, 0.069, 8)
-    for (let j of [-1, 1]) {
-      cab.box(0xffe6ad, 0, -0.38, 0.401 * j, 0.19, 0.117, 0.043)
-      cab.glow().blob(0xffb341, 0, -0.38, 0.427 * j, 0.095)
-    }
-    for (let m of [-1, 1]) {
-      // The front sill and the brass handrail curve around the rider.
-      const grip = V(m * 0.146, -0.183, 0.41)
-      cab.beam(gold, V(0, -0.183, 0.434), grip, 0.023, 0.023, true)
-      cab.beam(gold, grip, V(m * 0.271, -0.183, 0.327), 0.023, 0.023, true)
-      cab.beam(co, V(0, -0.219, 0.435), V(m * 0.147, -0.219, 0.41), 0.052, 0.034)
-      cab.cyl(dark, grip.x, -0.209, grip.z, 0.012, 0.074, 0.012, 6)
-      cab.blob(0xffeab6, grip.x, grip.y, grip.z, 0.034)
-      for (const z of [-0.184, 0.154]) cab.box(white, 0.318 * m, -0.029, z, 0.037, 0.408, 0.037)
-      if (i % 3 !== 2) {
-        riders.blob(m < 0 ? teal : gold, m * 0.116, -0.19, 0.118, 0.209, 0.25, 0.155)
-        riders.blob(0xffbc84, m * 0.116, -0.052, 0.131, 0.175, 0.188, 0.168)
-        riders.blob(0x522e24, m * 0.116, 0.018, 0.131, 0.18, 0.113, 0.186)
-      }
-    }
-    let obj = cab.mesh()
-    if (riders.p.length) {
-      obj.userData.passengers = riders.mesh()
-      obj.add(obj.userData.passengers)
-    }
-    stand.add(obj)
-    seats.push(obj)
   }
+  const seats = Array.from({ length: n }, () => {
+    const row = new T.Object3D()
+    row.matrixAutoUpdate = false
+    stand.add(row)
+    return row
+  })
+  const cabins = wheelCabins(stand, seats, new T.Sphere(V(0, h, cabinZ), r + 1))
   group.userData.seat = {
     anchor: seats[3],
     rows: seats.slice(3),
     eye: V(0, -0.022, 0.272),
     look: V(0.28, -0.739, 2.35),
   }
-  let rot = rim.mesh()
+  const rot = rim.mesh()
   rot.position.y = h
   stand.add(rot)
+  let lastTime
   anims.push((t) => {
-    rot.rotation.z = t * 0.143
-    seats.forEach((o, i) => o.position.copy(p(i + (t * 0.143 * n) / TAU, r, cabinZ)).add(V(0, h, 0)))
+    const moved = t !== lastTime
+    if (moved) {
+      lastTime = t
+      rot.rotation.z = t * 0.143
+      for (let i = 0; i < n; i++) {
+        const a = (i * TAU) / n + rot.rotation.z
+        seats[i].position.set(Math.cos(a) * r, h + Math.sin(a) * r, cabinZ)
+        seats[i].updateMatrix()
+      }
+    }
+    for (const update of cabins) update(moved)
   })
+}
+function wheelCabins(stand, seats, bounds) {
+  const cab = new Kit(),
+    enamel = new Kit(),
+    co = 0xffffff
+  cab.cyl(steel, 0, 0, -0.396, 0.092, 0.088, 0.092, 10, PI / 2)
+  cab.box(dark, 0, -0.029, -0.388, 0.085, 0.47, 0.083)
+  // Build a hollow tub, with a rolled lip and a padded seat inside.
+  function band(kit, paint, r0, y0, r1, y1) {
+    const at = (j, r, y) => V(r * Math.sin((j * TAU) / 10), y, r * Math.cos((j * TAU) / 10))
+    for (let j = 0; j < 10; j++)
+      kit.face(paint, at(j, r0, y0), at(j + 1, r0, y0), at(j + 1, r1, y1), at(j, r1, y1))
+  }
+  band(enamel, co, 0.348, -0.562, 0.453, -0.199)
+  band(cab, 0xffecaa, 0.441, -0.27, 0.459, -0.218)
+  band(enamel, shade(co, 0.65), 0.453, -0.199, 0.421, -0.199)
+  band(enamel, shade(co, 0.8), 0.421, -0.199, 0.335, -0.5)
+  cab.box(dark, 0, -0.335, 0.117, 0.54, 0.067, 0.26)
+  enamel.box(shade(co, 0.57), 0, -0.225, 0.015, 0.55, 0.22, 0.072)
+  const riders = new Kit()
+  enamel.cyl(shade(co, 0.46), 0, -0.57, 0, 0.244, 0.093, 0.346, 10)
+  cab.cyl(gold, 0, -0.516, 0, 0.361, 0.04, 0.376, 10)
+  enamel.cyl(co, 0, 0.252, 0, 0.519, 0.179, 0.21, 10)
+  cab.cyl(white, 0, 0.168, 0, 0.504, 0.072, 0.504, 10)
+  cab.cyl(gold, 0, 0.336, 0, 0.133, 0.064, 0.069, 8)
+  for (let j of [-1, 1]) {
+    cab.box(0xffe6ad, 0, -0.38, 0.401 * j, 0.19, 0.117, 0.043)
+    cab.glow().blob(0xffb341, 0, -0.38, 0.427 * j, 0.095)
+  }
+  for (let m of [-1, 1]) {
+    // The front sill and the brass handrail curve around the rider.
+    const grip = V(m * 0.146, -0.183, 0.41)
+    cab.beam(gold, V(0, -0.183, 0.434), grip, 0.023, 0.023, true)
+    cab.beam(gold, grip, V(m * 0.271, -0.183, 0.327), 0.023, 0.023, true)
+    enamel.beam(co, V(0, -0.219, 0.435), V(m * 0.147, -0.219, 0.41), 0.052, 0.034)
+    cab.cyl(dark, grip.x, -0.209, grip.z, 0.012, 0.074, 0.012, 6)
+    cab.blob(0xffeab6, grip.x, grip.y, grip.z, 0.034)
+    for (const z of [-0.184, 0.154]) cab.box(white, 0.318 * m, -0.029, z, 0.037, 0.408, 0.037)
+    riders.blob(m < 0 ? teal : gold, m * 0.116, -0.19, 0.118, 0.209, 0.25, 0.155)
+    riders.blob(0xffbc84, m * 0.116, -0.052, 0.131, 0.175, 0.188, 0.168)
+    riders.blob(0x522e24, m * 0.116, 0.018, 0.131, 0.18, 0.113, 0.186)
+  }
+  const colors = [red, gold, 0x18bb7c, 0xff5a9a, 0xff7b08, 0x2c8af1, 0x15cbb8, 0xff3c28]
+  return [
+    rideInstances(stand, cab, seats, { bounds }),
+    rideInstances(stand, enamel, seats, { colors, bounds }),
+    rideInstances(
+      stand,
+      riders,
+      seats.filter((_, i) => i % 3 !== 2),
+      { passengers: true, bounds },
+    ),
+  ]
 }
 function carousel(b, k, group, anims) {
   let c = b.color,
@@ -675,20 +699,73 @@ function shop(b, k) {
     }
   }
 }
-import { booth, lift } from './site.js'
-import { pathY } from './park.js'
-import { stationHeight } from './blocks.js'
-export function attractions(s, scene, anims, trains) {
+function structure(kit) {
+  const m = kit.mesh()
+  m.userData.staticShadow = true
+  return m
+}
+
+// A path or scenery edit shouldn't rebuild the coaster mesh and upload all of
+// its vertex buffers again. Keep each model bound to the same simulation object.
+// Completing a track edit creates a new ride, even when its numeric ID survives.
+const models = new WeakMap()
+function designKey(s, b) {
+  const stations =
+    b.ports &&
+    [b, ...(b.stops || [])].map((st, i) => {
+      const h = stationHeight(b, i)
+      const gates = Object.values(st.ports)
+      return [st.ports, h, h < 0 && gates.map((gate) => gate && pathY(s, ...gate))]
+    })
+  return JSON.stringify([
+    b.type,
+    b.x,
+    b.z,
+    b.rot,
+    height(s, b.x, b.z),
+    b.color,
+    b.carColor,
+    b.cars,
+    b.trainCount,
+    stations,
+  ])
+}
+export function retainAttractions(s, world) {
+  if (!world) return
+  const live = new Set(s.objects),
+    retained = new Map()
+  for (const group of [...world.children]) {
+    const model = models.get(group)
+    if (!model) continue
+    const b = group.userData.b
+    if (!live.has(b) || model.key !== designKey(s, b)) continue
+    world.remove(group)
+    retained.set(b, model)
+  }
+  return retained
+}
+export function attractions(s, scene, anims, trains, retained) {
+  const shops = new Map()
   for (let b of s.objects) {
     let g = goods[b.type]
     if (g.group === 'scenery') continue
+    const existing = retained?.get(b)
+    if (existing) {
+      scene.add(existing.group)
+      if (existing.animate) anims.push(existing.animate)
+      trains.push(...existing.runners)
+      if (!g.thrill) shops.set(b.type, existing.body)
+      continue
+    }
     let group = new T.Group(),
       k = new Kit(),
-      motions = []
+      motions = [],
+      runners = []
     group.position.set(b.x, height(s, b.x, b.z), b.z)
     group.rotation.y = (b.rot * PI) / 2
-    if (!g.thrill) shop(b, k)
-    else if (['rocket', 'junior', 'custom'].includes(b.type)) coaster(b, k, group, motions, trains)
+    if (!g.thrill) {
+      if (!shops.has(b.type)) shop(b, k)
+    } else if (['rocket', 'junior', 'custom'].includes(b.type)) coaster(b, k, group, motions, runners)
     else if (b.type === 'wheel') wheel(b, k, group, motions)
     else if (b.type === 'carousel') carousel(b, k, group, motions)
     else if (fairground[b.type]) fairground[b.type](b, k, group, motions)
@@ -707,15 +784,23 @@ export function attractions(s, scene, anims, trains) {
             if (h < 0 && y - h > 1) lift(gates, x, z, gate[2], y, h, which === 'in')
           }
         }
-      let m = gates.mesh()
+      let m = structure(gates)
       m.rotation.y = -group.rotation.y
       group.add(m)
     }
-    anims.push((time, dt) => {
-      for (const f of motions) f(b.elapsed ?? 0, dt, !!b.running)
-    })
-    group.add(k.mesh())
+    const animate = motions.length
+      ? (time, dt) => {
+          for (const f of motions) f(b.elapsed ?? 0, dt, !!b.running)
+        }
+      : null
+    if (animate) anims.push(animate)
+    trains.push(...runners)
+    // Duplicate stalls share geometry, with separate transforms and picking.
+    const body = shops.get(b.type)?.clone() || structure(k)
+    if (!g.thrill) shops.set(b.type, body)
+    group.add(body)
     group.userData.b = b
+    models.set(group, { key: designKey(s, b), group, body, animate, runners })
     scene.add(group)
   }
 }

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { surface } from './lighting.js'
 import { PI, TAU } from './park.js'
 export { T }
@@ -17,14 +18,25 @@ export const lit = surface(
     side: T.DoubleSide,
   }),
 )
+// Kit supplies its own UVs. Share vertices across coplanar triangles, keeping
+// sharp edges separate so the shadow normal bias stays on the correct face.
+function indexed(geometry) {
+  geometry.deleteAttribute('uv')
+  return mergeVertices(geometry, 1e-6)
+}
 const base = new T.BoxGeometry(),
-  ball = new T.DodecahedronGeometry(0.5, 0),
+  ball = indexed(new T.DodecahedronGeometry(0.5, 0)),
+  tube = indexed(new T.CylinderGeometry(0.5, 0.5, 1, 6)),
   shapes = new Map(),
   colors = new Map()
 let mat = new T.Matrix4(),
   nm = new T.Matrix3(),
   pt = V(),
   n = V(),
+  size = V(),
+  dir = V(),
+  spin = new T.Quaternion(),
+  angles = new T.Euler(),
   up = V(0, 1, 0)
 function color(c) {
   if (!colors.has(c)) colors.set(c, new T.Color(c))
@@ -33,19 +45,49 @@ function color(c) {
 export function shade(c, f) {
   return color(c).clone().multiplyScalar(f).getHex()
 }
+function grow(buffer, length) {
+  const next = new buffer.constructor(Math.max(256, length, buffer.length * 2))
+  next.set(buffer)
+  return next
+}
 export class Kit {
   constructor() {
-    this.p = []
-    this.c = []
-    this.n = []
-    this.idx = []
+    this.positions = new Float32Array()
+    this.c = new Uint16Array()
+    this.n = new Int16Array()
+    this.idx = new Uint32Array()
+    this.vertices = 0
+    this.indices = 0
     this.frame = new T.Matrix4()
   }
+  get p() {
+    return this.positions.subarray(0, this.vertices * 3)
+  }
+  reserve(vertices, indices) {
+    const length = (this.vertices + vertices) * 3
+    if (length > this.positions.length) {
+      this.positions = grow(this.positions, length)
+      this.c = grow(this.c, length)
+      this.n = grow(this.n, length)
+    }
+    if (this.indices + indices > this.idx.length) this.idx = grow(this.idx, this.indices + indices)
+  }
+  // Keep positions at full precision. Normalized 16-bit channels preserve the
+  // dark linear colours and shadow offsets while cutting vertex bandwidth.
+  vertex(col) {
+    const i = 3 * this.vertices++
+    this.positions[i] = pt.x
+    this.positions[i + 1] = pt.y
+    this.positions[i + 2] = pt.z
+    this.c[i] = Math.round(col.r * 65535)
+    this.c[i + 1] = Math.round(col.g * 65535)
+    this.c[i + 2] = Math.round(col.b * 65535)
+    this.n[i] = Math.round(n.x * 32767)
+    this.n[i + 1] = Math.round(n.y * 32767)
+    this.n[i + 2] = Math.round(n.z * 32767)
+  }
   at(x = 0, y = 0, z = 0, yaw = 0, s = 1) {
-    this.frame
-      .makeRotationY(yaw)
-      .scale(V(s, s, s))
-      .setPosition(x, y, z)
+    this.frame.makeRotationY(yaw).scale(size.setScalar(s)).setPosition(x, y, z)
     return this
   }
   // Illuminate only the next primitive. Ordinary meshes need no extra buffer.
@@ -55,28 +97,25 @@ export class Kit {
   }
   add(g, c, x, y, z, w, h, d, q) {
     let { position, normal } = g.attributes,
-      k = this.p.length / 3,
+      k = this.vertices,
       col = color(c)
-    mat
-      .makeRotationFromQuaternion(q || identity)
-      .scale(V(w, h, d))
-      .setPosition(x, y, z)
-      .premultiply(this.frame)
+    this.reserve(position.count, g.index?.count ?? position.count)
+    if (q) mat.makeRotationFromQuaternion(q).scale(size.set(w, h, d))
+    else mat.makeScale(w, h, d)
+    mat.setPosition(x, y, z).premultiply(this.frame)
     nm.getNormalMatrix(mat)
     for (let i = 0; i < position.count; i++) {
       pt.fromBufferAttribute(position, i).applyMatrix4(mat)
       n.fromBufferAttribute(normal, i).applyMatrix3(nm).normalize()
-      this.p.push(pt.x, pt.y, pt.z)
-      this.c.push(col.r, col.g, col.b)
-      this.n.push(n.x, n.y, n.z)
+      this.vertex(col)
     }
     if (this.brightness) {
       this.bulbs ??= []
       this.bulbs.push([k, k + position.count, this.brightness])
       this.brightness = 0
     }
-    if (g.index) for (let i of g.index.array) this.idx.push(k + i)
-    else for (let i = 0; i < position.count; i++) this.idx.push(k + i)
+    if (g.index) for (let i of g.index.array) this.idx[this.indices++] = k + i
+    else for (let i = 0; i < position.count; i++) this.idx[this.indices++] = k + i
     return this
   }
   box(c, x, y, z, w, h, d, yaw = 0, pitch = 0, roll = 0) {
@@ -89,9 +128,7 @@ export class Kit {
       w,
       h,
       d,
-      yaw || pitch || roll
-        ? new T.Quaternion().setFromEuler(new T.Euler(pitch, yaw, roll, 'YXZ'))
-        : null,
+      yaw || pitch || roll ? spin.setFromEuler(angles.set(pitch, yaw, roll, 'YXZ')) : null,
     )
   }
   blob(c, x, y, z, w, h = w, d = w) {
@@ -99,7 +136,7 @@ export class Kit {
   }
   cyl(c, x, y, z, r, h, top = r, count = 10, rx = 0, rz = 0) {
     let k = top / r + ',' + count
-    if (!shapes.has(k)) shapes.set(k, new T.CylinderGeometry(top / r, 1, 1, count))
+    if (!shapes.has(k)) shapes.set(k, indexed(new T.CylinderGeometry(top / r, 1, 1, count)))
     return this.add(
       shapes.get(k),
       c,
@@ -109,13 +146,12 @@ export class Kit {
       r,
       h,
       r,
-      rx || rz ? new T.Quaternion().setFromEuler(new T.Euler(rx, 0, rz)) : null,
+      rx || rz ? spin.setFromEuler(angles.set(rx, 0, rz, 'XYZ')) : null,
     )
   }
   beam(c, a, b, w, d = w, round = false) {
-    let m = a.clone().lerp(b, 0.5),
-      dir = b.clone().sub(a),
-      l = dir.length()
+    const m = pt.copy(a).lerp(b, 0.5),
+      l = dir.subVectors(b, a).length()
     if (!l) return this
     return this.add(
       round ? tube : base,
@@ -126,45 +162,47 @@ export class Kit {
       w,
       l + 0.003,
       d,
-      new T.Quaternion().setFromUnitVectors(up, dir.normalize()),
+      spin.setFromUnitVectors(up, dir.normalize()),
     )
   }
   face(c, ...vs) {
-    let f = this.p.length / 3,
+    let f = this.vertices,
       co = color(c)
-    n.crossVectors(vs[1].clone().sub(vs[0]), vs[2].clone().sub(vs[0]))
+    this.reserve(vs.length, vs.length === 4 ? 6 : 3)
+    n.crossVectors(pt.subVectors(vs[1], vs[0]), dir.subVectors(vs[2], vs[0]))
       .normalize()
       .transformDirection(this.frame)
     for (let v of vs) {
       pt.copy(v).applyMatrix4(this.frame)
-      this.p.push(pt.x, pt.y, pt.z)
-      this.c.push(co.r, co.g, co.b)
-      this.n.push(n.x, n.y, n.z)
+      this.vertex(co)
     }
-    this.idx.push(f, f + 1, f + 2)
-    if (vs.length === 4) this.idx.push(f, f + 2, f + 3)
+    this.idx[this.indices++] = f
+    this.idx[this.indices++] = f + 1
+    this.idx[this.indices++] = f + 2
+    if (vs.length === 4) {
+      this.idx[this.indices++] = f
+      this.idx[this.indices++] = f + 2
+      this.idx[this.indices++] = f + 3
+    }
   }
   mesh(material = lit) {
     let g = new T.BufferGeometry()
-    for (let [a, v] of [
-      ['position', this.p],
-      ['color', this.c],
-      ['normal', this.n],
-    ])
-      g.setAttribute(a, new T.Float32BufferAttribute(v, 3))
+    const length = this.vertices * 3
+    g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3))
+    g.setAttribute('color', new T.Uint16BufferAttribute(this.c.subarray(0, length), 3, true))
+    g.setAttribute('normal', new T.Int16BufferAttribute(this.n.subarray(0, length), 3, true))
     if (this.bulbs) {
-      const bulb = new Float32Array(this.p.length / 3)
+      const bulb = new Float32Array(this.vertices)
       for (const [start, end, power] of this.bulbs) bulb.fill(power, start, end)
       g.setAttribute('bulb', new T.BufferAttribute(bulb, 1))
     }
-    g.setIndex(this.idx)
+    const Index = this.vertices >= 65536 ? T.Uint32BufferAttribute : T.Uint16BufferAttribute
+    g.setIndex(new Index(this.idx.subarray(0, this.indices), 1))
     let m = new T.Mesh(g, material)
     m.castShadow = m.receiveShadow = true
     return m
   }
 }
-const tube = new T.CylinderGeometry(0.5, 0.5, 1, 6),
-  identity = new T.Quaternion()
 export const polar = (r, a, y = 0) => V(r * Math.cos(a), y, r * Math.sin(a))
 export function ring(k, c, r, y, w, count = 24, x = 0, z = 0) {
   for (let j = 0; j < count; j++)

@@ -18,7 +18,7 @@ import { decodePark } from '../src/save.js'
 import { design, validateDesign, defaultPiece } from '../src/track.js'
 import { template, families } from '../src/families.js'
 import { editTrack, complete, changeDraft } from '../src/build.js'
-import { capacity, resetRide, registerTrack, runTime } from '../src/operations.js'
+import { capacity, queueEntry, resetRide, registerTrack, runTime } from '../src/operations.js'
 import {
   score,
   available,
@@ -100,7 +100,7 @@ test('FIFO boarding, full queues, timed dispatch, laps and scheduled unloading',
   const n = connect(s)
   b.running = true
   const waiting = Array.from({ length: 7 }, () => {
-    const p = person(s, '', [0, 11])
+    const p = person(s, '', [0, 12])
     p.target = b.id
     return p
   })
@@ -108,13 +108,23 @@ test('FIFO boarding, full queues, timed dispatch, laps and scheduled unloading',
   assert.equal(b.queueLimit, 6)
   assert.ok(waiting.slice(0, 6).every((p) => p.queuing))
   assert.ok(!waiting[6].queuing)
-  assert.equal(waiting[3].line[1], 12)
+  run(s, n, 2)
+  for (const [i, p] of waiting.slice(0, 6).entries()) {
+    assert.equal(p.line[0], 0)
+    if (i) assert.ok(p.line[1] - waiting[i - 1].line[1] > 0.3)
+  }
   assert.equal(b.income, 0)
   b.running = false
-  run(s, n, 0.1)
+  b.progress = 0
+  for (let i = 0; i < 30 && b.rides < 6; i++) {
+    const before = b.rides
+    run(s, n, 0.1)
+    assert(b.rides - before <= 1, 'only one guest may enter at a time')
+    assert(waiting.slice(0, b.rides).every((p) => p.seated))
+  }
   assert.equal(b.rides, 6)
   assert.equal(b.income, b.price * 6)
-  run(s, n, 3)
+  run(s, n, 3 - b.loading)
   assert.equal(b.running, false)
   run(s, n, 1.1)
   assert.ok(b.running)
@@ -178,11 +188,12 @@ test('marketing vouchers work once and a campaign cannot be double billed', () =
   advertise(s, 'ticket', 7, ride.id)
   assert.throws(() => advertise(s, 'poster', 3), /already/)
   assert.equal(s.cash, cash - 38 * 7)
-  const p = person(s, '', ride.access)
+  const p = person(s, '', queueEntry(n, ride))
   welcomeGuest(s, p)
   assert.equal(priceFor(ride, p), 0)
   p.target = ride.id
-  run(s, n, 0.1)
+  for (let i = 0; i < 300 && !p.seated; i++) run(s, n, 0.1)
+  assert(p.seated)
   assert.equal(p.spent, s.fee)
   assert.equal(priceFor(ride, p), ride.price)
   assert.equal(s.campaign.redeemed, 1)

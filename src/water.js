@@ -1,6 +1,7 @@
 import { T, V, Kit, lit } from './kit.js'
 import { atmosphere } from './lighting.js'
 import { rippleShader } from './rain.js'
+import { shadePark } from './shadows.js'
 import { ground, height } from './park.js'
 
 // Water tiles stay level so the boardwalk and land tools share their exact edges.
@@ -9,6 +10,7 @@ export class Lake {
     this.kit = new Kit()
     this.shore = []
     this.levels = new Map()
+    this.patches = new Map()
   }
   tile(s, x, y, z) {
     const land = (i, j) =>
@@ -16,6 +18,9 @@ export class Lake {
     const edge = [land(-1, 0), land(1, 0), land(0, -1), land(0, 1)]
     this.levels.set(y, (this.levels.get(y) || 0) + 1)
     const corner = (i, j) => V(x + i * 0.5, y, z + j * 0.5)
+    const id = Math.floor(x / 5) + ',' + Math.floor(z / 5) + ',' + y
+    if (!this.patches.has(id)) this.patches.set(id, new T.Box3())
+    this.patches.get(id).expandByPoint(corner(-1, -1)).expandByPoint(corner(1, 1))
     this.kit.face(0x148eae, corner(-1, -1), corner(-1, 1), corner(1, 1), corner(1, -1))
     for (let i = 0; i < 4; i++) this.shore.push(...edge)
   }
@@ -26,6 +31,7 @@ export class Lake {
     m.castShadow = false
     // The most common water level gets the reflection pass. Raised ponds use the sky.
     m.userData.level = [...this.levels].sort((a, b) => b[1] - a[1])[0][0]
+    m.userData.patches = [...this.patches.values()].filter((box) => box.min.y === m.userData.level)
     scene.add(m)
     return m
   }
@@ -38,6 +44,7 @@ const lakeUniforms = {
   reflected: { value: false },
 }
 waves.onBeforeCompile = (shader) => {
+  shadePark(shader)
   Object.assign(shader.uniforms, atmosphere, lakeUniforms)
   const varyings = 'varying vec4 waterClip, banks; varying vec3 lakePos;\n'
   shader.vertexShader =
@@ -115,19 +122,58 @@ export class Reflections {
     this.size = new T.Vector2()
     this.frustum = new T.Frustum()
     this.sky = new T.Color()
+    this.corner = new T.Vector4()
+    this.bounds = new T.Box3()
+  }
+  // Two widely separated ponds can share a single mesh, so its bounding
+  // sphere is a poor test for whether water is actually on screen.
+  visibleArea(lake, camera) {
+    this.mirror.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    this.frustum.setFromProjectionMatrix(this.mirror)
+    this.bounds.makeEmpty()
+    for (const patch of lake.userData.patches) {
+      if (!this.frustum.intersectsBox(patch)) continue
+      const { min, max } = patch
+      for (let i = 0; i < 4; i++) {
+        const p = this.corner.set(i & 1 ? min.x : max.x, min.y, i & 2 ? min.z : max.z, 1)
+        p.applyMatrix4(this.mirror)
+        // When crossing the near plane, the projected corners no longer
+        // bound the water. Keep the full pass while looking down from a pier.
+        if (p.w <= 0) {
+          this.bounds.min.set(-1, -1, 0)
+          this.bounds.max.set(1, 1, 0)
+          return true
+        }
+        this.bounds.expandByPoint(p.divideScalar(p.w))
+      }
+    }
+    return !this.bounds.isEmpty()
+  }
+  crop(eye) {
+    const { min, max } = this.bounds
+    const { width, height, viewport } = this.target
+    // Reflect only the water's screen rectangle, with room for ripple
+    // distortion. Keep the texture dimensions stable as the camera turns.
+    const x = Math.max(0, Math.floor(width * (0.48 + min.x / 2)))
+    const y = Math.max(0, Math.floor(height * (0.48 - max.y / 2)))
+    const w = Math.min(width, Math.ceil(width * (0.52 + max.x / 2))) - x
+    const h = Math.min(height, Math.ceil(height * (0.52 - min.y / 2))) - y
+    if (w < 1 || h < 1) return false
+    viewport.set(x, y, w, h)
+    this.mirror.makeScale(width / w, height / h, 1)
+    this.mirror.setPosition((width - 2 * x - w) / w, (height - 2 * y - h) / h, 0)
+    eye.projectionMatrix.premultiply(this.mirror)
+    eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert()
+    return true
   }
   update(view, redraw) {
     const { lake, camera, renderer, scene, s } = view
     lakeUniforms.reflected.value = false
-    if (!lake?.visible || !view.reflections) return
-    this.frustum.setFromProjectionMatrix(
-      this.mirror.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-    )
-    if (!this.frustum.intersectsObject(lake)) return
+    if (!lake?.visible || !view.reflections || view.lowPower) return
     const y = lake.userData.level
-    if (camera.position.y <= y + 0.03) return
+    if (camera.position.y <= y + 0.03 || !this.visibleArea(lake, camera)) return
     lakeUniforms.reflected.value = true
-    if (!redraw && Math.abs(this.lastTime - s.time) < 0.13) return
+    if (!redraw && !view.supersample && Math.abs(this.lastTime - s.time) < 1 / 24) return
     this.lastTime = s.time
     if (this.eye?.type !== camera.type) this.eye = camera.clone()
     const eye = this.eye.copy(camera)
@@ -142,6 +188,10 @@ export class Reflections {
       Math.max(1, Math.round(this.size.x * ratio)),
       Math.max(1, Math.round(this.size.y * ratio)),
     )
+    if (!this.crop(eye)) {
+      lakeUniforms.reflected.value = false
+      return
+    }
     lakeUniforms.lakeImage.value = this.target.texture
     lakeUniforms.level.value = y
     const old = scene.background,

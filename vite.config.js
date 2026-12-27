@@ -11,19 +11,25 @@ export default defineConfig({
       name: 'offline-copy',
       enforce: 'post',
       generateBundle(_, bundle) {
-        let page = bundle['index.html']
+        const page = bundle['index.html']
         if (!page) return
-        let html = page.source.replace(
-          /<script[^>]+src="\.\/(.+?\.js)"[^>]*><\/script>/g,
-          (_, src) =>
-            '<script type="module">' +
-            bundle[src].code.replaceAll('</script', '<\\/script') +
-            '</script>',
-        )
-        html = html.replace(
+        // The opening artwork and font are available on the first paint, even
+        // when downloading the rest of the game takes a while.
+        page.source = page.source.replace(
           /<link[^>]+href="\.\/(.+?\.css)"[^>]*>/g,
           (_, src) => '<style>' + bundle[src].source + '</style>',
         )
+        // In the single-file builds parse the opening screen before the large
+        // game module. Putting that inline in the head delays the entire body.
+        let scripts = ''
+        let html = page.source.replace(/<script[^>]+src="\.\/(.+?\.js)"[^>]*><\/script>/g, (_, src) => {
+          scripts +=
+            '<script type="module">' +
+            bundle[src].code.replaceAll('</script', '<\\/script') +
+            '</script>'
+          return ''
+        })
+        html = html.replace('</body>', () => scripts + '</body>')
         html = html.replace('</head>', '<!--\n' + licenses.replaceAll('--', '- -') + '\n-->\n</head>')
         this.emitFile({ type: 'asset', fileName: 'THIRD-PARTY.txt', source: licenses })
         this.emitFile({ type: 'asset', fileName: 'Rollercoaster-Park.html', source: html })

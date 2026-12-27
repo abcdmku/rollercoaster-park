@@ -6,6 +6,7 @@ import { railBed, vehicle, spray } from './railArt.js'
 import { platform, brakePost } from './site.js'
 import { count as trainCount, markers, clearAhead, pitch, headOffset } from './blocks.js'
 import { steelSupports } from './supports.js'
+import { rideInstances } from './rideInstances.js'
 import { steam } from './effects.js'
 import { tunnel, stationHall } from './underground.js'
 const hill = [
@@ -202,6 +203,7 @@ export function coaster(b, k, group, animations, trains) {
       for (const st of b.stops || []) platform(k, st, c, st.x - b.x, st.z - b.z, st.h)
       stationHall(group, b)
       tunnel(group, frames)
+      for (const m of group.children) if (m.userData.cover) m.userData.staticShadow = true
     } else k.cyl(steel, 0, b.points[0][1] / 2 - 0.14, 0, 0.46, b.points[0][1] - 0.19)
     if (!b.blueprint) pennant(k, 0.35, b.points[0][1], 0.35, c)
   }
@@ -231,59 +233,36 @@ export function coaster(b, k, group, animations, trains) {
     }
   const profile = registerTrack(b, frames, length)
   group.userData.seats = []
+  // The bank and tangent of each rail sample are fixed over the ride's lifetime.
+  const basis = new T.Matrix4()
+  const rotations = frames.map(({ t, up, right }) =>
+    new T.Quaternion().setFromRotationMatrix(basis.makeBasis(t, up, right)),
+  )
+  const spacing = pitch(b) / length
+  const batches = [],
+    passengers = [[], [], [], []],
+    heads = []
+  let moved = true
   for (let number = 0; number < trainCount(b); number++) {
-    let train = [],
-      cars = carCount(b)
     const paint =
       b.carColor || [undefined, '#2764be', '#ffc022', '#ad3982', '#138459', '#df6034'][number]
-    for (let j = 0; j < cars; j++) {
+    const train = Array.from({ length: carCount(b) }, (_, j) => {
+      const row = new T.Object3D()
+      row.matrixAutoUpdate = false
+      group.add(row)
       if (family === 'flume' || family === 'railway') {
-        const obj = vehicle(family, j, paint)
-        group.add(obj)
-        train.push(obj)
-        continue
+        if (!j) row.add(vehicle(family, 0, paint).mesh())
+      } else {
+        passengers[j % 4].push(row)
+        if (!j) heads.push(row)
       }
-      let car = new Kit(),
-        riders = new Kit(),
-        body = paint || (main ? 0xffb600 : family === 'timber' ? 0x067698 : 0xff6439)
-      car.box(dark, 0, 0.122, 0, 0.57, 0.134, 0.52)
-      car.box(body, 0, 0.235, 0, 0.56, 0.192, 0.55)
-      for (let v of [-1, 1]) {
-        if (!j) car.glow().blob(0xffffbc, 0.29, 0.392, v * 0.179, 0.083)
-        car.glow(0.23).box(0xffdc23, 0, 0.374, v * 0.247, 0.595, 0.154, 0.081)
-        car.box(deep, 0, 0.312, v * 0.288, 0.56, 0.064, 0.02)
-        car.box(0x343348, -0.18, 0.4, v * 0.123, 0.12, 0.365, 0.217)
-        riders.box(
-          [teal, red, 0x2674d1, white][(j + (v + 1)) % 4],
-          0,
-          0.472,
-          v * 0.115,
-          0.181,
-          0.214,
-          0.194,
-        )
-        riders.blob(0xffb574, 0.022, 0.65, v * 0.115, 0.199, 0.223, 0.202)
-        riders.blob(j % 2 ? 0x522e26 : 0x4d271d, 0.003, 0.709, v * 0.115, 0.21, 0.145, 0.21)
-      }
-      car.box(body, 0.228, 0.38, 0, 0.113, 0.222, 0.513)
-      // A continuous crash pad with separate grips for the two seats.
-      car.box(body, 0.258, 0.516, 0, 0.067, 0.093, 0.512)
-      car.box(gold, 0.253, 0.563, 0, 0.075, 0.019, 0.507)
-      for (const side of [-1, 1]) {
-        const at = (z, y) => V(0.265, y, side * z)
-        for (const z of [0.04, 0.211]) {
-          car.beam(steel, at(z, 0.555), at(z, 0.617), 0.018, 0.018, true)
-          car.blob(white, 0.265, 0.617, side * z, 0.023)
-        }
-        car.beam(dark, at(0.043, 0.617), at(0.208, 0.617), 0.026, 0.026, true)
-        for (const z of [0.054, 0.194])
-          car.beam(gold, at(z, 0.617), at(z + 0.007, 0.617), 0.028, 0.028, true)
-      }
-      let obj = car.mesh()
-      obj.userData.passengers = riders.mesh()
-      obj.add(obj.userData.passengers)
-      group.add(obj)
-      train.push(obj)
+      return row
+    })
+    if (family === 'railway') {
+      batches.push(rideInstances(group, vehicle(family, 1, paint), train.slice(1)))
+    } else if (family !== 'flume') {
+      const body = paint || (main ? 0xffb600 : family === 'timber' ? 0x067698 : 0xff6439)
+      batches.push(rideInstances(group, coasterCar(body, deep), train))
     }
     let runner = { b, number, train, curve, group, frames, u: b.progress ?? 0, length, profile }
     const seat = {
@@ -300,27 +279,75 @@ export function coaster(b, k, group, animations, trains) {
     group.userData.seats.push(seat)
     if (!number) group.userData.seat = seat
     trains.push(runner)
+    let lastProgress
     animations.push(() => {
       const state = number ? b.extraTrains[number - 1] : b
-      runner.u = ((state.progress || 0) + offset) % 1
-      train.forEach((o, j) => {
-        let u = (runner.u - (j * pitch(b)) / length + 1) % 1,
+      const progress = state.progress || 0
+      if (progress === lastProgress) return
+      moved = true
+      lastProgress = progress
+      runner.u = (progress + offset) % 1
+      for (let j = 0; j < train.length; j++) {
+        const row = train[j],
+          u = (runner.u - j * spacing + 1) % 1,
           i = Math.floor(u * count)
-        let f = frames[i],
-          next = frames[i + 1]
-        o.position.copy(curve.getPointAt(u))
-        o.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(f.t, f.up, f.right))
-        o.quaternion.slerp(
-          new T.Quaternion().setFromRotationMatrix(
-            new T.Matrix4().makeBasis(next.t, next.up, next.right),
-          ),
-          u * count - i,
-        )
-      })
+        curve.getPointAt(u, row.position)
+        row.quaternion.slerpQuaternions(rotations[i], rotations[i + 1], u * count - i)
+        row.updateMatrix()
+      }
     })
     if (family === 'railway' && b.id > 0) steam(group, runner, animations)
     if (family === 'flume') spray(group, train[0], runner, animations)
   }
+  if (heads.length) {
+    const lights = new Kit()
+    for (const side of [-1, 1]) lights.glow().blob(0xffffbc, 0.29, 0.392, side * 0.179, 0.083)
+    batches.push(rideInstances(group, lights, heads))
+    for (const [j, rows] of passengers.entries()) {
+      if (rows.length) batches.push(rideInstances(group, coasterRiders(j), rows, { passengers: true }))
+    }
+  }
+  if (batches.length)
+    animations.push(() => {
+      for (const update of batches) update(moved)
+      moved = false
+    })
+}
+
+function coasterRiders(j) {
+  const riders = new Kit()
+  for (const v of [-1, 1]) {
+    riders.box([teal, red, 0x2674d1, white][(j + (v + 1)) % 4], 0, 0.472, v * 0.115, 0.181, 0.214, 0.194)
+    riders.blob(0xffb574, 0.022, 0.65, v * 0.115, 0.199, 0.223, 0.202)
+    riders.blob(j % 2 ? 0x522e26 : 0x4d271d, 0.003, 0.709, v * 0.115, 0.21, 0.145, 0.21)
+  }
+  return riders
+}
+
+function coasterCar(body, deep) {
+  const car = new Kit()
+  car.box(dark, 0, 0.122, 0, 0.57, 0.134, 0.52)
+  car.box(body, 0, 0.235, 0, 0.56, 0.192, 0.55)
+  for (let v of [-1, 1]) {
+    car.glow(0.23).box(0xffdc23, 0, 0.374, v * 0.247, 0.595, 0.154, 0.081)
+    car.box(deep, 0, 0.312, v * 0.288, 0.56, 0.064, 0.02)
+    car.box(0x343348, -0.18, 0.4, v * 0.123, 0.12, 0.365, 0.217)
+  }
+  car.box(body, 0.228, 0.38, 0, 0.113, 0.222, 0.513)
+  // A continuous crash pad with separate grips for the two seats.
+  car.box(body, 0.258, 0.516, 0, 0.067, 0.093, 0.512)
+  car.box(gold, 0.253, 0.563, 0, 0.075, 0.019, 0.507)
+  for (const side of [-1, 1]) {
+    const at = (z, y) => V(0.265, y, side * z)
+    for (const z of [0.04, 0.211]) {
+      car.beam(steel, at(z, 0.555), at(z, 0.617), 0.018, 0.018, true)
+      car.blob(white, 0.265, 0.617, side * z, 0.023)
+    }
+    car.beam(dark, at(0.043, 0.617), at(0.208, 0.617), 0.026, 0.026, true)
+    for (const z of [0.054, 0.194])
+      car.beam(gold, at(z, 0.617), at(z + 0.007, 0.617), 0.028, 0.028, true)
+  }
+  return car
 }
 
 // Plant the inside of the circuit while keeping the inversion and station clear.

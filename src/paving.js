@@ -94,12 +94,13 @@ function pavingMaterial() {
 export const paving = pavingMaterial()
 
 export function tileUV(land, uv, from, x, z, type) {
-  const id = slots[type] ?? 3,
+  const { p } = land,
+    id = slots[type] ?? 3,
     ox = (x & 1) + (id % 2) * 2,
     oz = (z & 1) + (id >> 1) * 2
-  for (let i = from; i < land.p.length; i += 3) {
+  for (let i = from; i < p.length; i += 3) {
     // The narrow inset keeps the edge of each swatch out of adjacent materials.
-    uv[(i / 3) * 2] = (ox + 0.5 + (land.p[i] - x) * 0.984) / 4
-    uv[(i / 3) * 2 + 1] = (oz + 0.5 + (land.p[i + 2] - z) * 0.984) / 4
+    uv[(i / 3) * 2] = (ox + 0.5 + (p[i] - x) * 0.984) / 4
+    uv[(i / 3) * 2 + 1] = (oz + 0.5 + (p[i + 2] - z) * 0.984) / 4
   }
 }
