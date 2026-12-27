@@ -1,6 +1,7 @@
 // Appended to the game entry point by record.mjs only for offline capture.
 import { gameName } from './identity.js'
-import { joinQueue } from './operations.js'
+import { joinQueue, seatsPerTrain } from './operations.js'
+import { trackDrops } from './thrill.js'
 {
   const comp = document.createElement('canvas')
   comp.width = 1280
@@ -12,36 +13,75 @@ import { joinQueue } from './operations.js'
   lay.height = 360
   const hud = lay.getContext('2d')
   hud.imageSmoothingEnabled = false
+  // The new wheel lands on a beat, four after the shot begins.
+  const placed = 60
   const smooth = (t) => T.MathUtils.smoothstep(t, 0, 1)
-  const cut = [0, 107, 234, 369, 498, 601, 708, 804, 908, 1080]
+  // Shot boundaries in thirtieths of a second. Each one falls on a beat of the
+  // 120 BPM theme, and the drops arrive as it builds.
+  const cut = [0, 96, 201, 306, 366, 426, 501, 606, 666, 741, 831, 936, 1080]
+  const [
+    opening,
+    building,
+    boarding,
+    carousel,
+    swings,
+    hopper,
+    follow,
+    rain,
+    flume,
+    plunge,
+    firebolt,
+    finale,
+  ] = cut.keys()
+  const transition = 5
   let seq = -1,
     filmTime = 0,
     guest,
-    wheelSite
-  const transition = 8
-  const tail = []
-  const mix = new OfflineAudioContext(2, 36000 * 48, 48000)
-  window.prime = async () => {
+    wheelSite,
+    runner,
+    drop,
+    mix
+  window.cuts = cut
+  window.dissolve = transition * 2
+  // Ride volume in decibels. The theme leads until the drops take over.
+  const levels = {
+    [opening]: -9,
+    [building]: -7,
+    [boarding]: -5,
+    [carousel]: -6,
+    [swings]: -6,
+    [hopper]: -3,
+    [follow]: -6,
+    [rain]: 0,
+    [flume]: -2.5,
+    [plunge]: -1,
+    [firebolt]: -1,
+    [finale]: -8,
+  }
+  window.levels = Object.values(levels)
+  // Every shot records in its own browser with its own slice of the soundtrack,
+  // plus enough of a tail to cover the dissolve into the next one.
+  window.prime = async (j) => {
+    const length = (cut[j + 1] - cut[j] + (j < finale ? transition : 0)) / 30
+    mix = new OfflineAudioContext(2, Math.round(length * 48000), 48000)
     sound.enabled = true
+    sound.musicEnabled = false
     sound.clock = 0
     await sound.load(mix)
-    if (Object.keys(sound.buffers).length !== 35) throw new Error('Missing ride audio')
+    if (Object.keys(sound.buffers).length < 32) throw new Error('Missing ride audio')
   }
   window.samples = async () => {
     const b = await mix.startRendering()
     const ch = [b.getChannelData(0), b.getChannelData(1)]
-    const out = new Int16Array(b.length * 2)
-    for (let j = 0; j < b.length; j++)
-      for (let i = 0; i < 2; i++)
-        out[j * 2 + i] = Math.round(Math.max(-1, Math.min(1, ch[i][j])) * 32767)
+    const out = new Float32Array(b.length * 2)
+    for (let j = 0; j < b.length; j++) for (let i = 0; i < 2; i++) out[j * 2 + i] = ch[i][j]
     window.soundData = new Uint8Array(out.buffer)
     return out.byteLength
   }
   window.soundPart = (off, len) => {
     const part = window.soundData.subarray(off, off + len)
     let binary = ''
-    for (let j = 0; j < part.length; j += 8192)
-      binary += String.fromCharCode(...part.subarray(j, j + 8192))
+    for (let j = 0; j < part.length; j += 8192) binary += String.fromCharCode(...part.subarray(j, j + 8192))
     return btoa(binary)
   }
   const ortho = (cx, cz, zoom, yaw, pitch, perspective = false) => {
@@ -51,6 +91,12 @@ import { joinQueue } from './operations.js'
   const walk = (x, z, yaw, pitch = 0.08, bob = 0) => {
     view.walk = { x, z, yaw, pitch, bob, stride: 0 }
     view.cameraChanged = true
+  }
+  // Aim at a point in the air instead of the ground at the centre of the view.
+  const aim = (p, zoom, yaw, pitch, perspective) => {
+    ortho(p.x, p.z, zoom, yaw, pitch, perspective)
+    view.cam.position.y += p.y - 1.6
+    view.cam.updateMatrixWorld()
   }
   // Start filming at the end of a lap. Let real visitors walk the bends
   // before the shot, then the simulation handles boarding and billing.
@@ -65,6 +111,64 @@ import { joinQueue } from './operations.js'
     for (let i = 0; i < 100; i++) step(s, net, 0.1)
     ride.progress = 0.972
   }
+  // Join a ride partway through a full run. These visitors are extra, so the
+  // paths stay as busy as before, and they walk off at the exit as usual.
+  function fill(ride, { elapsed = 3, progress = 0.4 } = {}) {
+    const free = s.people.filter((p) => !p.job)
+    const aboard = s.people.filter((p) => p.seated && p.target === ride.id).length
+    for (let i = aboard; i < seatsPerTrain(ride, goods[ride.type]); i++) {
+      const id = s.next++
+      const seed = id * 7 + i * 4
+      s.people.push({
+        ...free[(ride.id * 23 + i) % free.length],
+        ...{ id, seed, target: ride.id, seated: true, train: 0, seatIndex: i },
+        ...{
+          queuing: false,
+          route: [],
+          u: 0,
+          wait: 0,
+          balloon: false,
+          souvenir: false,
+        },
+      })
+    }
+    Object.assign(ride, { running: true, held: false, elapsed, progress })
+  }
+  // Keep trees and small buildings out from between the camera and a ride.
+  function clear(name, yaw, reach = 11) {
+    const b = s.objects.find((o) => o.name === name)
+    s.objects = s.objects.filter((o) => {
+      const x = o.x - b.x,
+        z = o.z - b.z
+      const along = x * Math.sin(yaw) + z * Math.cos(yaw),
+        across = x * Math.cos(yaw) - z * Math.sin(yaw)
+      return goods[o.type].thrill || along < 1 || along > reach || Math.abs(across) > 6
+    })
+  }
+  const ride = (name) => net.rides.find((b) => b.name === name)
+  // Place the head car a set number of seconds before a drop.
+  function before(name, index, seconds) {
+    const b = ride(name)
+    fill(b)
+    runner = view.trains.find((r) => r.b === b && !r.number)
+    settle()
+    drop = trackDrops(runner)[index]
+    const shift = runner.u - b.progress
+    let u = drop.crest
+    const { speeds } = runner.profile
+    for (let t = 0; t < seconds; t += 1 / 60)
+      u -= speeds[Math.floor(((u + 1) % 1) * speeds.length)] / 60 / runner.length
+    b.progress = (u - shift + 2) % 1
+    settle()
+  }
+  function settle() {
+    for (const f of view.anims) f(s.time, 0)
+  }
+  const track = (u) => runner.curve.getPointAt((u + 1) % 1).applyMatrix4(runner.group.matrixWorld)
+  const heading = (u) => {
+    const { t } = runner.frames[Math.floor(((u + 1) % 1) * (runner.frames.length - 1))]
+    return Math.atan2(t.x, t.z)
+  }
   function reset(j) {
     view.home()
     view.hideGhost()
@@ -72,20 +176,23 @@ import { joinQueue } from './operations.js'
     view.lookPitch = view.lookYaw = 0
     view.lighting = 0
     view.trainIndex = 0
-    s = newPark('pine')
-    if (j === 1) {
+    s = newPark(j === flume ? 'pier' : 'pine')
+    if (j === building) {
       wheelSite = s.objects.find((b) => b.id === 3)
       s.objects = s.objects.filter((b) => b !== wheelSite)
     }
-    if (j === 2) {
+    if (j === boarding) {
       // Lower the planting beside the bend to keep the queue in view.
       const tree = s.objects.find((b) => b.x === -18 && b.z === 8 && b.type === 'oak')
       if (tree) tree.type = 'flowers'
     }
-    if (j === 4) s.time = 76
+    if (j === rain) s.time = 76
+    if (j === carousel) clear('Carousel', 0.7, 40)
+    if (j === swings) clear('Chair Swings', 3.55)
+    if (j === hopper) clear('Cloud Hopper', 2.6)
     net = connect(s)
-    if (j === 2) prepareStation()
-    if (j === 3) {
+    if (j === boarding) prepareStation()
+    if (j === follow) {
       // Start on the straight stretch beside the fountain.
       const fountain = ([x, z], i, route) => x === 0 && z === 7 && route[i + 6]?.[1] === 1
       guest = s.people.find((p) => !p.job && p.route.some(fountain))
@@ -93,50 +200,48 @@ import { joinQueue } from './operations.js'
       ;[guest.x, guest.z] = guest.route.splice(0, guest.route.findIndex(fountain) + 1).at(-1)
     }
     cashLabels.clear()
-    if (j === 1 || j === 2) watchCash(s, (event) => cashLabels.add(event, filmTime))
+    if (j === building || j === boarding) watchCash(s, (event) => cashLabels.add(event, filmTime))
     view.cameraUpdate()
     view.rebuild(s, net)
     view.dirty = true
-    if (j === 3) {
+    if (j !== boarding && j !== follow && j !== rain)
+      for (const b of net.rides) fill(b, { elapsed: 3 + b.id, progress: 0.4 })
+    if (j === hopper) ride('Cloud Hopper').elapsed = 7.15
+    if (j === flume) before('Foam Falls', 0, 0.75)
+    if (j === plunge) before('Firebolt', 0, 0.5)
+    if (j === firebolt) {
+      before('Firebolt', 0, 0.45)
+      view.riding = 2
+    }
+    if (j === finale) {
+      view.lighting = 2
+      before('Firebolt', 0, 1.4)
+    }
+    settle()
+    if (j === follow) {
       ortho(0.1, 5.5, 1.92, 0.19, 0.62)
       view.camera = view.cam
       view.scene.fog.near = view.orbitDistance + 5
       view.scene.fog.far = view.orbitDistance + 78
     }
-    if (j === 5) {
-      view.lighting = 1
-      view.riding = 3
-      const wheel = net.byId[3]
-      wheel.running = true
-      wheel.elapsed = 4
-    }
-    if (j === 6 || j === 7) {
-      view.lighting = j === 7 ? 1 : 0
-      const rocket = net.byId[2]
-      rocket.running = true
-      rocket.progress = j === 6 ? 0.197 : 0.64
-      if (j === 6) view.riding = 2
-    }
-    if (j === 8) view.lighting = 2
   }
   function direct(n, j) {
     const t = n / 30
     filmTime = 500 + 1000 * t
     if (j !== seq) {
-      reset(j)
       seq = j
+      reset(j)
     }
     const k = n - cut[j]
     const v = k / (cut[j + 1] - cut[j])
-    sound.clock = t
-    const dt = (j === 6 ? 0.75 : j === 7 ? 0.84 : 1) / 60
+    sound.clock = k / 30
+    // Ease off a little so there is time to see each row let go of the bar.
+    const dt = (j === plunge ? 0.8 : 1) / 60
     step(s, net, dt)
-    if (j === 0) {
-      ortho(0, 0, 0.94 + 0.165 * smooth(v), 0.6 + v * 0.29, 0.57 - 0.07 * v)
-    }
-    if (j === 1) {
+    if (j === opening) ortho(0, 0, 0.94 + 0.165 * smooth(v), 0.6 + v * 0.29, 0.57 - 0.07 * v)
+    if (j === building) {
       ortho(4.8, -5.6, 1.76 - 0.17 * v, 0.7 - v * 0.33, 0.62 - 0.13 * v)
-      if (k === 63) {
+      if (k === placed) {
         const b = wheelSite
         build(s, net, b.type, b.x, b.z, b.rot, { ports: b.ports, open: true })
         net = connect(s)
@@ -144,28 +249,42 @@ import { joinQueue } from './operations.js'
         sound.play(buildSound(b.type), 0.85)
       }
     }
-    if (j === 2) ortho(-15.8 + v * 0.5, 9.72, 4.55 + 0.8 * smooth(v), -0.78 + 0.21 * v, 0.69 - v * 0.05)
-    if (j === 3) {
+    if (j === boarding)
+      ortho(-15.8 + v * 0.5, 9.72, 4.55 + 0.8 * smooth(v), -0.78 + 0.21 * v, 0.69 - v * 0.05)
+    if (j === carousel) {
+      const b = ride('Carousel')
+      aim({ x: b.x, y: 1.55, z: b.z }, 6 + 0.5 * v, 0.62 + 0.16 * v, 0.13)
+    }
+    if (j === swings) {
+      const b = ride('Chair Swings')
+      aim({ x: b.x, y: 1.9, z: b.z }, 4.7 + 0.4 * v, 3.45 + 0.2 * v, 0.3)
+    }
+    if (j === hopper) {
+      const b = ride('Cloud Hopper')
+      const seat = view.rideSeats.rides.get(b.id)[0][0]
+      const y = seat.anchor.getWorldPosition(new T.Vector3()).y
+      aim({ x: b.x, y: 0.7 + y * 0.9, z: b.z }, 5.2, 2.55 + 0.12 * v, 0.27)
+    }
+    if (j === follow) {
       if (k === 0) {
         watchGuest(guest)
         sound.play('click')
       }
       if (view.walk) visitFrame(dt)
     }
-    if (j === 4)
-      walk(
-        0,
-        15 - 3.25 * v,
-        0.04 + 0.23 * v,
-        0.048 - 0.08 * Math.sin(Math.PI * v),
-        0.009 * Math.sin(k * 0.25),
-      )
-    if (j === 5) {
-      view.lookPitch = 0.075 - v * 0.24
-      view.lookYaw = 0.32 - v * 0.72
+    if (j === rain)
+      walk(0, 15 - 2 * v, 0.04 + 0.15 * v, 0.048 - 0.08 * Math.sin(Math.PI * v), 0.009 * Math.sin(k * 0.25))
+    if (j === flume || j === plunge) {
+      // Drift from the crest down the drop with the middle of the train.
+      const car = runner.train[Math.floor(runner.train.length / 2)].getWorldPosition(new T.Vector3())
+      const from = track(drop.crest)
+      const angle = heading((drop.crest + drop.end) / 2)
+      const p = from.lerp(car, j === flume ? 0.88 : 0.9)
+      p.y += 0.35
+      if (j === flume) aim(p, 6.4, angle + 0.7 - 0.15 * v, 0.4)
+      else aim(p, 8.4, angle + 1.25 - 0.2 * v, 0.22)
     }
-    if (j === 7) ortho(-8.4, 4.6, 2.31 - 0.42 * v, -0.63 + v * 0.51, 0.31 + 0.05 * v, true)
-    if (j === 8) ortho(1, 1, 1.45 - 0.55 * smooth(v), 0.49 + 0.46 * v, 0.47 + 0.09 * v)
+    if (j === finale) ortho(1, 1, 1.45 - 0.55 * smooth(v), 0.49 + 0.46 * v, 0.47 + 0.09 * v)
     return dt
   }
   const rect = (x, y, w, h, col) => {
@@ -234,13 +353,13 @@ import { joinQueue } from './operations.js'
     hud.drawImage(logo, 0, y - 52 + Math.round(9 * (1 - amt)))
     hud.restore()
   }
-  function label(txt, amt) {
+  function label(txt, amt, centre) {
     hud.save()
     hud.globalAlpha = amt
     hud.font = '23px "Jersey 10"'
     const w = Math.round(hud.measureText(txt).width) + 26
-    const x = 19 - Math.round(6 * (1 - amt)),
-      y = 307
+    const x = (centre ? Math.round(320 - w / 2) : 19) - Math.round(6 * (1 - amt)),
+      y = centre ? 236 : 307
     rect(x + 2, y + 2, w, 31, '#141b21a0')
     rect(x, y, w, 31, '#17202a')
     rect(x + 1, y + 1, w - 2, 29, '#ffdf90')
@@ -287,13 +406,13 @@ import { joinQueue } from './operations.js'
     const k = n - cut[seq],
       left = cut[seq + 1] - n
     hud.clearRect(0, 0, 640, 360)
-    if (seq === 1 && k < 76) {
+    if (seq === building && k < placed + 13) {
       const point = (x, z) => {
         const v = new T.Vector3(wheelSite.x + x, 0.1, wheelSite.z + z).project(view.camera)
         return [Math.round((1 + v.x) * 320), Math.round((1 - v.y) * 180)]
       }
       hud.save()
-      if (k < 63) {
+      if (k < placed) {
         hud.globalAlpha = smooth((k - 19) / 12)
         hud.beginPath()
         for (const [x, z] of [
@@ -313,7 +432,7 @@ import { joinQueue } from './operations.js'
         hud.lineWidth = 1.5
         hud.stroke()
       }
-      hud.globalAlpha = smooth((k - 9) / 6) * smooth((76 - k) / 9)
+      hud.globalAlpha = smooth((k - 9) / 6) * smooth((placed + 13 - k) / 9)
       const [x, y] = point(0, 0),
         travel = 1 - smooth((k - 12) / 34)
       const cursor = [
@@ -337,7 +456,7 @@ import { joinQueue } from './operations.js'
           if (pixel !== ' ')
             rect(
               x + i * 2 + 124 * travel,
-              y + j * 2 + 55 * travel + 3 * smooth(1 - Math.abs(k - 63) / 4),
+              y + j * 2 + 55 * travel + 3 * smooth(1 - Math.abs(k - placed) / 4),
               2,
               2,
               pixel === '#' ? '#181522' : '#fffde0',
@@ -346,49 +465,67 @@ import { joinQueue } from './operations.js'
       )
       hud.restore()
     }
-    if (seq === 0) title(274, smooth((k - 10) / 10) * smooth((left - 4) / 10))
-    if (seq === 8) title(205, smooth((k - 63) / 12))
-    const desc = [
-      '',
-      'Build a Sky Wheel',
-      'Tickets and upkeep',
-      'Follow a guest',
-      'Walk in the rain',
-      'Sky Wheel',
-      'Firebolt',
-      '',
-      '',
-    ]
-    if (desc[seq]) label(desc[seq], smooth((k - 3) / 7) * smooth((left - 8) / 8))
-    if (seq === 8 && left < 16) rect(0, 0, 640, 360, 'rgba(9,15,24,' + smooth(1 - left / 16) + ')')
+    if (seq === opening) title(274, smooth((k - 10) / 10) * smooth((left - 4) / 10))
+    if (seq === finale) {
+      title(190, smooth((k - 50) / 12))
+      label('Play in your browser', smooth((k - 68) / 10), true)
+    }
+    const desc = {
+      [building]: 'Build your park',
+      [boarding]: 'Guests line up to ride',
+      [carousel]: 'Carousel',
+      [swings]: 'Chair Swings',
+      [hopper]: 'Cloud Hopper',
+      [follow]: 'Follow any guest',
+      [rain]: 'Walk in the rain',
+      [flume]: 'Foam Falls',
+      [plunge]: 'Hands up on the big drop',
+      [firebolt]: 'Front row on Firebolt',
+    }[seq]
+    if (desc) label(desc, smooth((k - 3) / 7) * smooth((left - 5) / 6))
+    if (seq === finale && left < 16) rect(0, 0, 640, 360, 'rgba(9,15,24,' + smooth(1 - left / 16) + ')')
     copyScene(ctx)
-    if (seq && k < transition) {
-      ctx.globalAlpha = 1 - smooth((k + 0.5) / transition)
-      ctx.drawImage(tail[k * 2], 0, 0, comp.width, comp.height)
-      ctx.globalAlpha = 1
-    }
-    ctx.drawImage(lay, 0, 0, 1280, 720)
   }
-  window.capture = (n) => {
-    const j = cut.findLastIndex((f) => f <= n)
-    // Continue the outgoing simulation through the dissolve so neither
-    // camera freezes and lighting changes never cut across a single frame.
-    if (seq >= 0 && j !== seq) {
-      for (let i = 0; i < transition * 2; i++) {
-        const frame = n + i / 2
-        const dt = direct(frame, seq)
-        view.frame(dt, filmTime)
-        const copy = (tail[i] ??= document.createElement('canvas'))
-        copy.width = comp.width
-        copy.height = comp.height
-        copyScene(copy.getContext('2d'))
-      }
-    }
-    const dt = direct(n, j)
-    view.frame(dt, filmTime)
-    if (j === 3 && n === cut[j] && view.approach) view.approach.duration = 2650
+  let owed = 0
+  function advance(n, j, draw) {
+    owed += direct(n, j)
+    if (!draw) return
+    view.frame(owed, filmTime)
+    owed = 0
+    if (j === follow && n === cut[j] && view.approach) view.approach.duration = 2350
+  }
+  // One frame of a shot. The first few go into a dissolve, so hand back the
+  // scene and the captions separately for blend() to combine later.
+  window.capture = (n, j, draw = true) => {
+    advance(n, j, draw)
     sound.update(view, 1)
+    if (!draw) return
     paint(n)
+    if (j && n - cut[j] < transition) return [comp.toDataURL(), lay.toDataURL()]
+    ctx.drawImage(lay, 0, 0, 1280, 720)
+    return [comp.toDataURL()]
+  }
+  // Continue the outgoing simulation through the dissolve so the camera and
+  // the rides never freeze.
+  window.overrun = (n, j) => {
+    advance(n, j, true)
+    sound.update(view, 1)
+    copyScene(ctx)
+    return comp.toDataURL()
+  }
+  const picture = async (url) => {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    return image
+  }
+  window.blend = async (scene, captions, tail, k) => {
+    const [a, b, c] = await Promise.all([scene, captions, tail].map(picture))
+    ctx.drawImage(a, 0, 0)
+    ctx.globalAlpha = 1 - smooth((k + 0.5) / transition)
+    ctx.drawImage(c, 0, 0)
+    ctx.globalAlpha = 1
+    ctx.drawImage(b, 0, 0, 1280, 720)
     return comp.toDataURL()
   }
 }
