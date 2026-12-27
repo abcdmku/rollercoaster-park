@@ -100,6 +100,7 @@ export class SceneryCache {
     const { camera, canvas } = view
     const sky = atmosphere.cloudCover.value
     const pan = camera === view.parkCam && camera.isOrthographicCamera
+    const entering = !this.still && camera === view.walkCam
     if (
       !this.still ||
       this.width !== canvas.width ||
@@ -126,7 +127,9 @@ export class SceneryCache {
       this.padY = pan ? Math.ceil(this.height * 0.25) : 0
       this.still = true
       this.valid = false
-      return false
+      // The first walk starts at a known viewpoint. Capture its scenery
+      // immediately so the next frame only needs to draw live objects.
+      if (!entering) return false
     }
     this.snapX = this.snapY = 0
     this.ratio.value = 1

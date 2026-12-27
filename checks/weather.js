@@ -43,8 +43,10 @@ try {
   assert.equal(await page.locator('.brand').textContent(), gameName)
   assert.equal(await page.locator('.brand img').count(), 0)
   assert.ok(await page.locator('#name').evaluate((name) => name.scrollWidth <= name.clientWidth))
-  await page.keyboard.press('Control+s')
   await page.waitForFunction(() => audioCheck.decoded === 16)
+  assert.equal(await page.evaluate(() => audioCheck.sources.length), 0, 'silent until first gesture')
+  await page.keyboard.press('Control+s')
+  await page.waitForFunction(() => audioCheck.sources.some((s) => s.loop))
   assert.equal(await page.evaluate(() => audioCheck.sources.filter((s) => s.loop).length), 6)
   const name = await page.evaluate((key) => {
     const save = JSON.parse(localStorage.getItem(key))

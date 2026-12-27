@@ -4,17 +4,36 @@ import { curveFor } from './coaster.js'
 export const extent = 33
 const unit = 8,
   cache = new WeakMap()
+let warmup
 export function invalidateMap(s) {
   cache.delete(s)
+  // This runs when the park loads or its layout changes. Print the latest
+  // map in spare time so opening the guide or entering a walk is a cache hit.
+  // A busy frame or a browser without idle callbacks can still draw on demand.
+  if (warmup !== undefined) cancelIdleCallback(warmup)
+  warmup = undefined
+  if (s.draft || !globalThis.requestIdleCallback) return
+  warmup = requestIdleCallback((deadline) => {
+    warmup = undefined
+    if (deadline.timeRemaining() >= 8) mapBackground(s)
+  })
 }
 // Print a separate illustrated map from the park layout. Paths and platforms
 // use exact tile coordinates so the whole illustration doubles as a route picker.
 export function mapBackground(s) {
   if (cache.has(s)) return cache.get(s)
   const paper = document.createElement('canvas')
-  paper.width = paper.height = 2 * extent * unit
+  const size = 2 * extent * unit
+  paper.width = paper.height = size
   const ctx = paper.getContext('2d')
-  ctx.translate(extent * unit, extent * unit)
+  // The paper uses only opaque, integer-aligned rectangles. Stamp directly
+  // into one bitmap instead of submitting thousands of tiny canvas draws.
+  const image = ctx.createImageData(size, size)
+  const pixels = new Uint32Array(image.data.buffer)
+  const colors = new Map()
+  // Pack the palette in the native byte order used by this Uint32Array.
+  const rgba = new Uint8Array([0, 0, 0, 255])
+  const word = new Uint32Array(rgba.buffer)
   const random = rng(735),
     ink = '#283533',
     cream = '#fff2ba',
@@ -22,8 +41,25 @@ export function mapBackground(s) {
     blue = '#2473ac',
     gold = '#ffc626'
   function rect(c, x, y, w = 1, h = 1) {
-    ctx.fillStyle = c
-    ctx.fillRect(Math.round(x), Math.round(y), w, h)
+    let color = colors.get(c)
+    if (color === undefined) {
+      const rgb = Number.parseInt(c.slice(1), 16)
+      rgba[0] = rgb >> 16
+      rgba[1] = rgb >> 8
+      rgba[2] = rgb
+      color = word[0]
+      colors.set(c, color)
+    }
+    x = Math.round(x) + size / 2
+    y = Math.round(y) + size / 2
+    const left = Math.max(0, x)
+    const right = Math.min(size, x + w)
+    if (left >= right) return
+    const stop = Math.min(size, y + h)
+    for (let j = Math.max(0, y); j < stop; j++) {
+      const row = j * size
+      for (let i = row + left; i < row + right; i++) pixels[i] = color
+    }
   }
   function oval(c, x, y, r, h = r) {
     for (let j = -h; j <= h; j++) {
@@ -93,7 +129,7 @@ export function mapBackground(s) {
       oval('#5cd7e6', x, y + 1, 8)
       oval(cream, x, y - 3, 5, 3)
       oval('#208fc7', x, y - 4, 3, 2)
-      rect('#fff', x - 1, y - 8, 2, 5)
+      rect('#ffffff', x - 1, y - 8, 2, 5)
     } else {
       rect('#64933b', x - 3, y - 3, 7, 7)
       rect(b.type === 'flowers' ? red : '#38763c', x - 2, y - 2, 5, 5)
@@ -188,6 +224,7 @@ export function mapBackground(s) {
       rect(red, x + 2, y - 23, 9, 5)
     }
   }
+  ctx.putImageData(image, 0, 0)
   cache.set(s, paper)
   return paper
 }

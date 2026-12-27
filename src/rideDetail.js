@@ -37,7 +37,14 @@ export function trackDetail(group, body) {
     if (mesh.isInstancedMesh && mesh.boundingSphere)
       bounds.union(mesh.boundingSphere.clone().applyMatrix4(mesh.matrixWorld))
   }
-  models.set(group, { parts, bounds, geometryFar: undefined, cameraFar: false })
+  // Every ride has the same projected scale in the map camera. Spread the
+  // switch over several zoom steps instead of uploading the whole park's
+  // close geometry in one frame. Consecutive builds get separated thresholds
+  // and keep them across park edits. Walking still uses actual distance.
+  const id = group.userData.b?.id ?? 0
+  // Step through 19 one-pixel bands, biasing toward the cheaper model.
+  const zoomBias = id > 0 ? ((id * 11) % 19) - 5 : 0
+  models.set(group, { parts, bounds, zoomBias, geometryFar: undefined, cameraFar: false })
 }
 
 function select(model, far) {
@@ -66,7 +73,8 @@ export function updateAttractionDetail({ world, camera, canvas, lowPower, supers
       : pixels
     // Leave a gap between entering and leaving the overview to avoid flicker
     // while panning or following a bobbing guest near the switch distance.
-    const threshold = (lowPower ? 65 : 52) * (model.cameraFar ? 1.2 : 1)
+    const bias = camera.isOrthographicCamera ? model.zoomBias : 0
+    const threshold = ((lowPower ? 65 : 52) + bias) * (model.cameraFar ? 1.2 : 1)
     model.cameraFar = !supersample && !(riding && group.userData.b.id === riding) && scale < threshold
     select(model, model.cameraFar)
   }

@@ -7,24 +7,30 @@ function at(f, x, h) {
   return f.p.clone().addScaledVector(f.right, x).addScaledVector(f.up, h)
 }
 
-// Straight runs can span two ties. Check both lateral and vertical frame
-// deviation so this never cuts a corner or flattens a bank transition.
-function railSections(frames, tolerance) {
+// Check every skipped tie's position and banking. This lets distant straight
+// runs span more ties without changing the error bound through tight bends.
+function railSections(frames, tolerance, span = 2) {
   const sections = [frames[0]]
   const mid = V()
-  for (let i = 1; i < frames.length; i++) {
-    const a = frames[i - 1],
-      b = frames[i],
-      c = frames[i + 1]
-    if (
-      c &&
-      mid.lerpVectors(a.p, c.p, 0.5).distanceTo(b.p) +
-        mid.lerpVectors(a.right, c.right, 0.5).distanceTo(b.right) * 0.33 +
-        mid.lerpVectors(a.up, c.up, 0.5).distanceTo(b.up) * 0.22 <
-        tolerance
-    )
-      i++
-    sections.push(frames[i])
+  function withinBound(start, end) {
+    const a = frames[start],
+      c = frames[end]
+    for (let i = start + 1; i < end; i++) {
+      const b = frames[i],
+        t = (i - start) / (end - start)
+      const error =
+        mid.lerpVectors(a.p, c.p, t).distanceTo(b.p) +
+        mid.lerpVectors(a.right, c.right, t).distanceTo(b.right) * 0.33 +
+        mid.lerpVectors(a.up, c.up, t).distanceTo(b.up) * 0.22
+      if (error >= tolerance) return false
+    }
+    return true
+  }
+  for (let start = 0; start < frames.length - 1;) {
+    let end = Math.min(frames.length - 1, start + span)
+    while (end > start + 1 && !withinBound(start, end)) end--
+    sections.push(frames[end])
+    start = end
   }
   return sections
 }
@@ -50,13 +56,30 @@ function sweep(k, frames, x, section) {
 // intersecting rectangular beams, with the top seat inside the rail foot.
 function saddle(k, f, c, deep, close) {
   const edge = (x, y) => at(f, x, y)
+  if (!close) {
+    // The foot is hidden inside the spine. Taper the rib to one vertex
+    // there, keeping the full-width seat and both rail attachments.
+    const left = edge(-0.272, 0),
+      right = edge(0.272, 0)
+    const a = left.clone().addScaledVector(f.t, 0.03)
+    const b = right.clone().addScaledVector(f.t, 0.03)
+    const d = left.addScaledVector(f.t, -0.03)
+    const e = right.addScaledVector(f.t, -0.03)
+    const foot = edge(0, -0.161)
+    k.face(c, a, d, e, b)
+    k.face(c, a, b, foot)
+    k.face(c, e, d, foot)
+    k.face(deep, d, a, foot)
+    k.face(deep, b, e, foot)
+    return
+  }
   const outline = [
     edge(-0.272, 0),
     edge(0.272, 0),
-    ...(close ? [edge(0.272, -0.036)] : []),
+    edge(0.272, -0.036),
     edge(0.047, -0.144),
     edge(-0.047, -0.144),
-    ...(close ? [edge(-0.272, -0.036)] : []),
+    edge(-0.272, -0.036),
   ]
   const side = (dx) => outline.map((p) => p.clone().addScaledVector(f.t, dx))
   const front = side(0.03),
@@ -65,15 +88,10 @@ function saddle(k, f, c, deep, close) {
     const j = (i + 1) % outline.length
     if (i !== outline.length / 2) k.face(i === 0 ? c : deep, front[i], back[i], back[j], front[j])
   }
-  if (close) {
-    k.face(c, front[0], front[1], front[2], front[5])
-    k.face(deep, front[5], front[2], front[3], front[4])
-    k.face(c, back[5], back[2], back[1], back[0])
-    k.face(deep, back[4], back[3], back[2], back[5])
-  } else {
-    k.face(c, ...front)
-    k.face(c, ...back.reverse())
-  }
+  k.face(c, front[0], front[1], front[2], front[5])
+  k.face(deep, front[5], front[2], front[3], front[4])
+  k.face(c, back[5], back[2], back[1], back[0])
+  k.face(deep, back[4], back[3], back[2], back[5])
 }
 
 export function steelRails(k, frames, c, lift) {
@@ -98,7 +116,7 @@ export function steelRails(k, frames, c, lift) {
           [0.048, 0.014, c],
           [0, 0.066, c],
         ]
-    const sections = railSections(frames, close ? 0.002 : 0.014)
+    const sections = close ? railSections(frames, 0.002) : railSections(frames, 0.014, 5)
     for (const x of [-0.223, 0.223]) sweep(target, sections, x, profile)
     sweep(target, sections, 0, [
       [-0.049, -0.215, shadow],

@@ -27,15 +27,17 @@ export function walkHeightAt(s, px, pz, guest) {
 export function nearestPath(net, x, z, avoidGates = false) {
   let best = Infinity,
     tile = null
-  for (const k of Object.keys(net.links)) {
-    const [a, b] = k.split(',').map(Number)
-    const d = (a - x) ** 2 + (b - z) ** 2 + (avoidGates && net.ports[k] ? 6 : 0)
+  // The path graph already keeps each connected coordinate in link order.
+  for (const at of net.tiles || []) {
+    const [a, b] = at
+    const d = (a - x) ** 2 + (b - z) ** 2 + (avoidGates && net.ports[key(a, b)] ? 6 : 0)
     if (d < best) {
       best = d
-      tile = [a, b]
+      tile = at
+      if (!d) break
     }
   }
-  return tile
+  return tile?.slice() ?? null
 }
 
 export function startWalk(s, net, focus, guest) {

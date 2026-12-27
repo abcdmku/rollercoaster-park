@@ -82,6 +82,15 @@ function crowdMaterial(looks) {
   return material
 }
 
+// Faces stay flat because the shader derives their normals from derivatives.
+// The averaged normals are only for shadow bias. Weld before adding any
+// per-instance attributes, and never cross a colour, dye or joint boundary.
+export function shareGuestVertices(mesh) {
+  mesh.geometry = mergeVertices(mesh.geometry.deleteAttribute('normal'), 1e-6)
+  mesh.geometry.computeVertexNormals()
+  return mesh
+}
+
 export function compactGuests(k, looks, slots, distant = false) {
   const parts = []
   function mark(dye, joint = 0) {
@@ -106,18 +115,20 @@ export function compactGuests(k, looks, slots, distant = false) {
   const waist = section(distant ? 0.204 : 0.225, 0.096, 0.074)
   const shoulders = section(0.364, 0.151, 0.069)
   const collar = section(0.42, 0.058, 0.054)
-  const jaw = head(0.484, 0.128, 0.119)
+  const jaw = head(distant ? 0.457 : 0.484, distant ? 0.114 : 0.128, 0.119)
   const brim = head(0.613, 0.14, 0.122)
   const crown = head(distant ? 0.699 : 0.684, 0.113, 0.1)
   if (!distant) join(section(0.158, 0.09, 0.068), waist, belt)
   join(waist, shoulders, shirt)
-  join(shoulders, collar, shirt)
-  if (!distant) {
+  // At less than twenty pixels tall, join the shirt straight to the chin.
+  if (distant) join(shoulders, jaw, shirt)
+  else {
+    join(shoulders, collar, shirt)
     // Split both sides along the same straight edge to match the six-sided jaw.
     collar.splice(2, 0, V(0.058, 0.42, 0))
     collar.push(V(-0.058, 0.42, 0))
+    join(collar, jaw, skin)
   }
-  join(collar, jaw, skin)
   join(jaw, brim, skin, hair)
   join(brim, crown, hat)
   if (distant) k.face(white, ...crown)
@@ -155,6 +166,17 @@ export function compactGuests(k, looks, slots, distant = false) {
     const section = (y) => [V(x - width, y, front), V(x + width, y, front), V(x, y, rear)]
     const a = section(bottom),
       b = section(top)
+    if (distant) {
+      // A slanted rear edge joins the waist or sleeve. Keep a solid
+      // triangular sole, including the toe as the foot swings forward.
+      b[0].z = b[1].z = front * 0.4
+      k.face(color, a[0], a[1], b[1], b[0])
+      k.face(color, a[1], a[2], b[1])
+      k.face(color, a[2], a[0], b[0])
+      k.face(color, b[1], a[2], b[0])
+      k.face(color, a[0], a[2], a[1])
+      return
+    }
     for (let i = 0; i < 3; i++) {
       const j = (i + 1) % 3
       k.face(color, a[i], a[j], b[j], b[i])
@@ -178,10 +200,7 @@ export function compactGuests(k, looks, slots, distant = false) {
   const mesh = k.mesh(crowdMaterial(looks))
   const geometry = mesh.geometry
   geometry.setAttribute('guestPart', new T.Int8BufferAttribute(parts, 2))
-  // Flat shading derives face normals from pixel derivatives. Share the
-  // corners of each rigid part and retain smooth normals for shadow bias.
-  mesh.geometry = mergeVertices(geometry.deleteAttribute('normal'))
-  mesh.geometry.computeVertexNormals()
+  shareGuestVertices(mesh)
   mesh.geometry.setAttribute(
     'guestPose',
     new T.InstancedBufferAttribute(new Float32Array(slots * 4), 4).setUsage(T.DynamicDrawUsage),

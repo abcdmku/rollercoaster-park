@@ -15,6 +15,8 @@ function crowd(people) {
     compact: () => parts().find((layer) => layer.geometry.attributes.guestPose),
     instances: () => parts().reduce((n, layer) => n + layer.count, 0),
     triangles: () => parts().reduce((n, layer) => n + (layer.count * layer.geometry.index.count) / 3, 0),
+    vertices: () =>
+      parts().reduce((n, layer) => n + layer.count * layer.geometry.attributes.position.count, 0),
     joints() {
       const pose = this.compact()?.geometry.attributes.guestPose
       if (pose) return [pose.getY(0)]
@@ -67,6 +69,9 @@ test('close-up costumes have no zero-area faces or duplicate tip triangles', () 
     }
   }
   assert.ok(group.triangles() < 15 * 1400)
+  // Keep the close-up outfits, but don't submit a fresh set of vertices
+  // for each face in every shirt, sleeve and shoe.
+  assert.ok(group.vertices() < 15 * 1100)
 })
 
 test('distant groups retain their poses and use fewer faces within the same draw budget', () => {
@@ -85,6 +90,8 @@ test('distant groups retain their poses and use fewer faces within the same draw
   assert.equal(group.parts().length, 2)
   assert.deepEqual(pose(), original)
   assert.ok(group.triangles() < medium * 0.72)
+  assert.ok(group.triangles() <= people.length * 80)
+  assert.ok(group.vertices() <= people.length * 80)
 })
 
 test('reusable batches hide in cutaway view and draw the current park after a reload', () => {
@@ -142,6 +149,20 @@ test('perspective crowds cull offscreen people and retain visible reflections', 
   assert.equal(group.instances(), 0)
   group.draw(0, null, false, camera, 720, false, -0.75)
   assert.equal(group.instances(), 6)
+})
+
+test('a balloon can stay on screen after its guest passes below the camera', () => {
+  const group = crowd([person(0, -2), { ...person(1, -2, 2), balloon: true }])
+  const camera = new T.OrthographicCamera(-2, 2, 0.1, -0.1, 0.1, 80)
+  camera.position.y = 1.07
+  camera.updateMatrixWorld()
+  group.draw(0, null, false, camera, 432, false, null, true)
+  // Only the balloon carrier's outfit, four limbs, balloon and shadow.
+  assert.equal(group.instances(), 7)
+  camera.position.y = 1.6
+  camera.updateMatrixWorld()
+  group.draw(0, null, false, camera, 432, false, null, true)
+  assert.equal(group.instances(), 0)
 })
 
 test('queued guests take steps only while advancing, in both levels of detail', () => {

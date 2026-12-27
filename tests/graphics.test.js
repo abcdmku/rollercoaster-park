@@ -24,6 +24,7 @@ test('moving rides refresh their shadows on every step, even after a slow frame'
     budget: new FrameBudget(),
     canvas: { width: 1920, height: 1080 },
     cache: new SceneryCache(),
+    walkCache: new SceneryCache(),
     renderer: { shadowMap },
     world: new T.Group().add(trees),
     cam: camera,
@@ -58,9 +59,11 @@ test('moving rides refresh their shadows on every step, even after a slow frame'
   view.frame(0, 223)
   assert.deepEqual(updates, [true, true, true, true, true, false])
   view.s.draft = { reserved: { '12,7': 0 } }
+  view.walkCache.valid = true
   view.treesDirty = view.cameraChanged = true
   view.frame(0, 240)
   assert.equal(trees.count, 1)
+  assert.equal(view.walkCache.valid, false, 'editing the park also invalidates guest scenery')
   assert.equal(updates.at(-1), true)
 })
 

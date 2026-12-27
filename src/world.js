@@ -22,7 +22,7 @@ import { trestle } from './site.js'
 import { beacon, boat } from './effects.js'
 import { Lake } from './water.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
-import { surface } from './lighting.js'
+import { atmosphere, surface } from './lighting.js'
 const foliage = surface(lit.clone(), 'foliage')
 // Trunks and crowns are closed solids. Their far sides are always hidden.
 foliage.side = T.FrontSide
@@ -150,7 +150,79 @@ const bud = faceted(new T.OctahedronGeometry(0.55)),
   flower = new T.ConeGeometry(0.82, 1, 4, 1, true).rotateY(PI / 4),
   reed = new T.ConeGeometry(1, 1, 4, 1, true),
   lily = new T.CircleGeometry(1, 8).rotateX(-PI / 2)
+
+// Keep one draw per section, but keep short runs of neighbouring tiles in
+// its index buffer. A section's bounding sphere can intersect a camera that
+// sees none of its detail, especially at eye level. Cull against the actual
+// vertex bounds so fences, flowers and lamps overhanging a tile stay intact.
+function clipSection(mesh, runs) {
+  const { geometry } = mesh
+  const { index } = geometry
+  geometry.computeBoundingBox()
+  const all = index.array
+  index.setUsage(T.DynamicDrawUsage)
+  let visible
+  // Section vertices are authored in world space. Each pass supplies its
+  // own frustum, including the overhead shadow and overscanned park cameras.
+  mesh.intersectsFrustum = (frustum) => {
+    if (!frustum.intersectsBox(geometry.boundingBox)) return false
+    const clip = atmosphere.lowPower.value
+    if (!clip && index.array === all) return true
+    let changed = false
+    for (const run of runs) {
+      const show = !clip || frustum.intersectsBox(run.box)
+      if (show !== run.show) {
+        run.show = show
+        changed = true
+      }
+    }
+    if (changed) {
+      visible ??= new all.constructor(all.length)
+      let count = 0
+      for (const run of runs) {
+        if (!run.show) continue
+        visible.set(run.indices, count)
+        count += run.indices.length
+      }
+      geometry.setDrawRange(0, count)
+      index.array = count === all.length ? all : visible
+      index.clearUpdateRanges()
+      if (count > 0) index.addUpdateRange(0, count)
+      index.needsUpdate = true
+    }
+    return geometry.drawRange.count > 0
+  }
+}
 class SceneryKit extends Kit {
+  // Landscape tiles arrive in rows. Start a run every eight tiles or when
+  // changing rows. Player-placed props use the same grouping in build order.
+  cell(x, z) {
+    const id = x * 16 + Math.floor(z / 8)
+    if (id !== this.cellID) {
+      this.cellID = id
+      this.runs ??= []
+      if (this.runs.at(-1)?.start !== this.indices)
+        this.runs.push({ start: this.indices, vertex: this.vertices })
+    }
+    return this
+  }
+  mesh(material) {
+    const mesh = super.mesh(material)
+    const runs = this.runs
+    if (!runs?.length) return mesh
+    if (runs.at(-1).start === this.indices) runs.pop()
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i],
+        next = runs[i + 1]
+      run.box = new T.Box3().setFromArray(
+        this.positions.subarray(3 * run.vertex, 3 * (next?.vertex ?? this.vertices)),
+      )
+      run.indices = mesh.geometry.index.array.subarray(run.start, next?.start)
+      run.show = true
+    }
+    clipSection(mesh, runs)
+    return mesh
+  }
   blob(c, x, y, z, w, h = w, d = w) {
     if (w <= 0.2) return this.add(bud, c, x, y, z, w, h, d)
     if (w <= 0.72) return this.add(crown, c, x, y, z, w, h, d)
@@ -167,7 +239,7 @@ class SceneryKit extends Kit {
 function section(groups, x, z) {
   const id = Math.floor(x / 16) * 16 + Math.floor(z / 16)
   if (!groups.has(id)) groups.set(id, new SceneryKit())
-  return groups.get(id)
+  return groups.get(id).cell(x, z)
 }
 function addScenery(scene, groups) {
   for (const k of groups.values()) {
@@ -195,7 +267,7 @@ export function landscape(s, scene, anims) {
   const uv = []
   const holes = excavations(s),
     sub = new Kit()
-  let land = new Kit(),
+  let land = new SceneryKit(),
     sections = new Map(),
     lake = new Lake(),
     rand = rng(278)
@@ -218,6 +290,7 @@ export function landscape(s, scene, anims) {
           ? 0x45b8bb
           : pick([0x2189b5, 0x1e90b8, 0x1d93b7])
       const detail = section(sections, x, z)
+      land.cell(x, z)
       const start = land.vertices * 3
       if (holes.has(i)) {
         land.box(0x382e37, x, h - 2.5, z, 1, 0.12, 1)
@@ -412,6 +485,7 @@ export function landscape(s, scene, anims) {
         }
       }
     }
+  land.cell(0, 0)
   land.face(0x73a340, V(-180, -12, -180), V(-180, -12, 180), V(180, -12, 180), V(180, -12, -180))
   let g = land.mesh(paving)
   while (uv.length < land.vertices * 2) uv.push(0.25, 0.25)
@@ -532,6 +606,13 @@ export function tree(k, type, seed, distant = false, detail = 'full') {
       const t = Math.max(0, Math.min(1, pos.getY(i) + 0.4 + accent() * 0.19))
       tint(k, first, i, base.clone().lerp(top, t))
     }
+  }
+  // Only the permanent treeline beyond the build boundary uses this
+  // two-tier silhouette. No camera-dependent changes when walking past.
+  if (distant && detail === 'fast') {
+    lobe(canopyLobe, 0, 1.29, 0, 2.17, 1.33, 2.14, 0.31)
+    lobe(crown, r() * 0.28 - 0.14, 1.69, 0, 1.67, 1.32, 1.71, 0.72)
+    return
   }
   const shape = full && !distant ? canopyLobe : crown
   const angle = r() * TAU
@@ -995,7 +1076,10 @@ export function decorations(s, scene, anims) {
   anims.push((t) => (f.position.y = 0.075 * Math.sin(t * 6)))
   addScenery(scene, sections)
   scene.add(f)
-  let blobs = new T.InstancedMesh(disc, shadeMaterial, shadows.length)
+  // The contact shader already rounds the footprint. A quad covers its
+  // entire falloff with two triangles instead of a ten-triangle fan.
+  const footprint = new T.PlaneGeometry(1, 1).rotateX(-PI / 2)
+  let blobs = new T.InstancedMesh(footprint, shadeMaterial, shadows.length)
   blobs.userData.noMirror = true
   shadows.forEach(([x, y, z, size], i) =>
     blobs.setMatrixAt(i, new T.Matrix4().makeScale(size, 1, size * 0.88).setPosition(x, y + 0.012, z)),

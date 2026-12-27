@@ -95,8 +95,12 @@ function wheel(b, k, group, anims) {
       rim.beam(i % 2 ? c : white, p(i, inner, z), p(i + 1.2, 1.12, z), 0.052)
       for (let j = 1; j < 6; j++) {
         const v = p(i, r - 0.362, z + sign * 0.047).lerp(p(i + 1, r - 0.362, z + sign * 0.047), j / 6)
-        rim.closeUp = j % 2 === 0
-        rim.glow(4 + j).blob(j % 2 ? 0xffdc4a : white, v.x, v.y, v.z, 0.137)
+        rim.closeUp = true
+        const color = j % 2 ? 0xffdc4a : white
+        rim.glow(4 + j).blob(color, v.x, v.y, v.z, 0.137)
+        // The chasing lights are set into a flat rim. A lit inset follows
+        // that face exactly and keeps the bulb's phase at map scale.
+        if (j % 2) inlay(rim.far.glow(4 + j), color, v.x, v.y, v.z, 0.11, 0.11)
       }
       rim.closeUp = false
       const pos = p(i, r - 0.346, z + sign * 0.086)
@@ -146,23 +150,41 @@ function wheelCabins(stand, seats, bounds) {
   cab.box(dark, 0, -0.029, -0.388, 0.085, 0.47, 0.083)
   // One continuous hollow, flared shell with a rolled lip and recessed
   // footwell. At the wheel's lowest point the keel clears the boardwalk.
-  turned(enamel, 8, [
-    [0, -0.451, shade(co, 0.24)],
-    [0.314, -0.451, shade(co, 0.57)],
-    [0.417, -0.199, co],
-    [0.458, -0.199, shade(co, 0.88)],
-    [0.452, -0.229],
-  ])
+  // Keep the joints with the gold band and roof at the same radii. Only
+  // the intermediate bevels need extra rings on the close-up model.
+  const shell = (profile, omit) => {
+    enamel.closeUp = true
+    turned(enamel, 8, profile)
+    enamel.closeUp = false
+    turned(
+      enamel.far,
+      8,
+      profile.filter((_, i) => i !== omit),
+    )
+  }
+  shell(
+    [
+      [0, -0.451, shade(co, 0.24)],
+      [0.314, -0.451, shade(co, 0.57)],
+      [0.417, -0.199, co],
+      [0.458, -0.199, shade(co, 0.88)],
+      [0.452, -0.229],
+    ],
+    2,
+  )
   turned(cab, 8, [
     [0.452, -0.229, 0xffe59b],
     [0.438, -0.271],
   ])
-  turned(enamel, 8, [
-    [0.438, -0.271, co],
-    [0.366, -0.469, shade(co, 0.56)],
-    [0.269, -0.542, shade(co, 0.44)],
-    [0, -0.542],
-  ])
+  shell(
+    [
+      [0.438, -0.271, co],
+      [0.366, -0.469, shade(co, 0.56)],
+      [0.269, -0.542, shade(co, 0.44)],
+      [0, -0.542],
+    ],
+    1,
+  )
   cab.closeUp = true
   cab.box(dark, 0, -0.335, 0.117, 0.54, 0.067, 0.26)
   cab.closeUp = false
@@ -177,11 +199,14 @@ function wheelCabins(stand, seats, bounds) {
     [0.136, 0.325],
   ])
   const paint = (i) => (i % 2 ? shade(co, 0.74) : co)
-  turned(enamel, 8, [
-    [0.136, 0.325, paint],
-    [0.396, 0.264, paint],
-    [0.526, 0.184],
-  ])
+  shell(
+    [
+      [0.136, 0.325, paint],
+      [0.396, 0.264, paint],
+      [0.526, 0.184],
+    ],
+    1,
+  )
   turned(cab, 8, [
     [0.526, 0.184, 0xffe7b1],
     [0.514, 0.133, 0x984832],
@@ -597,6 +622,33 @@ const lettering = {
   U: [5, 5, 5, 5, 7],
   W: [5, 5, 7, 7, 5],
 }
+// Reuse a single rectangle for vertical strokes spanning successive rows.
+// The same painted pixels still fill each sign without a seam between them.
+const strokes = new Map()
+function glyph(letter) {
+  if (strokes.has(letter)) return strokes.get(letter)
+  const rows = lettering[letter].slice()
+  const rects = []
+  for (let y = 0; y < rows.length; y++) {
+    for (let x = 0; x < 3; x++) {
+      if (!(rows[y] & (4 >> x))) continue
+      const left = x
+      let bits = 4 >> x
+      while (x < 2 && rows[y] & (4 >> (x + 1))) {
+        x++
+        bits |= 4 >> x
+      }
+      let h = 1
+      while (y + h < rows.length && (rows[y + h] & bits) === bits) {
+        rows[y + h] &= ~bits
+        h++
+      }
+      rects.push([(left + x) / 2, 2 - y - (h - 1) / 2, x - left + 1, h])
+    }
+  }
+  strokes.set(letter, rects)
+  return rects
+}
 function marquee(k, word, c, y, z, width) {
   const unit = Math.min(0.057, (width - 0.27) / (word.length * 4))
   k.box(0x5d2c29, 0, y, z, width, 0.423, 0.104)
@@ -605,18 +657,13 @@ function marquee(k, word, c, y, z, width) {
     k.box(gold, 0, y + side * 0.194, z + 0.067, width, 0.036, 0.04)
     k.glow().blob(0xffcb63, side * (width / 2 - 0.081), y, z + 0.084, 0.095)
   }
-  for (let n = 0; n < word.length; n++)
-    for (let row = 0; row < 5; row++) {
-      if (word[n] === ' ') continue
-      const bits = lettering[word[n]][row]
-      for (let j = 0; j < 3; j++) {
-        if (!(bits & (4 >> j))) continue
-        const from = j
-        while (j < 2 && bits & (4 >> (j + 1))) j++
-        const x = unit * (4 * n + (from + j) / 2 - 2 * word.length + 1)
-        inlay(k.glow(0.75), 0xffeab1, x, y + (2 - row) * unit, z + 0.09, (j - from + 1) * unit, unit)
-      }
+  for (let n = 0; n < word.length; n++) {
+    if (word[n] === ' ') continue
+    for (const [col, row, w, h] of glyph(word[n])) {
+      const x = unit * (4 * n + col - 2 * word.length + 1)
+      inlay(k.glow(0.75), 0xffeab1, x, y + row * unit, z + 0.09, w * unit, h * unit)
     }
+  }
 }
 // Flat enamel and inlaid colour use one front face. The backing, rims and
 // supports provide the depth. Each stall still shares one draw across all sides.

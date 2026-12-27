@@ -55,6 +55,7 @@ import { createScenario } from './scenarios.js'
 import { decodePark } from './save.js'
 import { icon } from './icons.js'
 import { View } from './view.js'
+import { CameraMotion } from './cameraMotion.js'
 import { CashLabels } from './cashLabels.js'
 
 import { Kit, V, T } from './kit.js'
@@ -220,6 +221,7 @@ try {
   if (shading === 'on' || shading === 'pixel') view.finish = 'pixel'
   if (shading === 'off' || shading === 'smooth') view.finish = 'smooth'
   if (shading === 'classic') view.finish = 'classic'
+  if (shading === 'fine') view.finish = 'fine'
   view.reflections = readSetting(waterKey) !== 'off'
   const mode = readSetting(performanceKey)
   if (mode === 'fast' || mode === 'on') view.budget.select('fast')
@@ -316,6 +318,7 @@ root.innerHTML = `
 <div class="pov" hidden><strong class="onboard" hidden></strong><button class="key good" data-act="glance" hidden></button><button class="key" data-act="nexttrain" hidden></button>${button('exit', 'Exit ride (Esc)', 'good') + button('speed:0', icon('pause', 20), '', 'Pause') + button('speed:1', icon('play', 20), '', 'Play')}</div>
 <input type="file" accept=".json" id="import" hidden>`
 const walkHUD = new WalkHUD(root, { button, esc, canvas })
+const cameraMotion = new CameraMotion(view)
 const cashKey = gameId + '-cash-labels'
 const cashLabels = new CashLabels($('.cash-labels'), readSetting(cashKey) !== 'off')
 const popup = $('.panel'),
@@ -384,6 +387,7 @@ function receivePark(saved, clock, { first, correction, own, remap }) {
     if (first) {
       cashLabels.clear()
       const onFoot = !!view.walk
+      cameraMotion.cancel()
       view.home()
       if (onFoot) {
         view.walk = startWalk(s, net, view)
@@ -585,6 +589,7 @@ function paintMap(now) {
   ctx.fillText('N', 8, 26)
 }
 function mapPan(e) {
+  cameraMotion.cancel()
   let rect = $('#map').getBoundingClientRect()
   view.cx = clamp(((e.clientX - rect.left) / rect.width - 0.5) * 69, -31, 31)
   view.cz = clamp(((e.clientY - rect.top) / rect.height - 0.5) * 69, -31, 31)
@@ -681,6 +686,7 @@ function setSpeed(n) {
   sync()
 }
 function center(b) {
+  cameraMotion.cancel()
   follow = null
   view.cx = b.x
   view.cz = b.z
@@ -1059,6 +1065,7 @@ function toggleWalk(guest, focus = view) {
     }
   }
   view.walk = next
+  cameraMotion.cancel()
   view.dirty = view.cameraChanged = true
   follow = null
   drag = null
@@ -1070,6 +1077,7 @@ function toggleWalk(guest, focus = view) {
   close()
 }
 function enterRide(b, index = 0) {
+  cameraMotion.cancel()
   view.trainIndex = index
   close()
   view.riding = b.id
@@ -1878,6 +1886,7 @@ function render(refresh = false) {
         'Art style',
         buttons(
           [
+            ['fine', 'Fine pixels', 'Small pixels and stepped paint colours in both views'],
             ['classic', 'Classic', 'Crisp outlines and rich colour at display resolution'],
             ['smooth', 'Smooth', 'Continuous shades and soft edges'],
             ['pixel', 'Pixels', 'Large pixels and 256 colours in first person'],
@@ -2243,6 +2252,7 @@ function loadState(data) {
   undoStack = []
   follow = null
   logEntry = s.log[0]
+  cameraMotion.cancel()
   view.home()
   view.cameraUpdate()
   view.rebuild(s)
@@ -2337,6 +2347,7 @@ function act(command) {
     if (a !== 'lighting' && a !== 'save') return
   }
   if (a === 'camera') {
+    cameraMotion.cancel()
     view.perspective = v === undefined ? !view.perspective : v === 'true'
     if (!view.perspective) view.pitch = Math.max(0.22, view.pitch)
     view.cameraUpdate()
@@ -2435,11 +2446,12 @@ function act(command) {
     }
     net = connect(s)
   }
-  if (a === 'left' || a === 'right') {
-    view.yaw += a === 'left' ? -PI / 2 : PI / 2
-    view.pitch = PI / 6
+  // Camera actions don't change the toolbar or the open management panel.
+  if (a === 'left' || a === 'right') return cameraMotion.turn(a === 'left' ? -1 : 1)
+  if (a === 'in' || a === 'out') {
+    if (follow) follow.zoom = null
+    return cameraMotion.zoomBy(a === 'in' ? 1.2 : 1 / 1.2)
   }
-  if (a === 'in' || a === 'out') view.zoom = clamp(view.zoom * (a === 'in' ? 1.2 : 1 / 1.2), 0.5, 3.8)
   if (a === 'grid') {
     gridLock = !gridLock
     drawGrid(view, gridLock)
@@ -2460,6 +2472,7 @@ function act(command) {
     rememberView(cashKey, cashLabels.enabled)
   }
   if (a === 'home') {
+    cameraMotion.cancel()
     view.cut = false
     view.home()
     close()
@@ -2503,6 +2516,7 @@ function act(command) {
     return
   }
   if (a === 'follow') {
+    cameraMotion.cancel()
     follow =
       follow?.id === b.id
         ? null
@@ -2862,7 +2876,9 @@ function tap(e, start) {
   else message(target.name)
 }
 let pointers = new Map(),
-  pinch = 0
+  pinch = 0,
+  pointerX = null,
+  pointerY = null
 canvas.oncontextmenu = (e) => e.preventDefault()
 document.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement === canvas && view.walk && !view.riding) {
@@ -2883,6 +2899,9 @@ canvas.onpointerdown = (e) => {
     drag = { x: e.clientX, y: e.clientY }
     return
   }
+  // Pick against the displayed pose. A click takes control from a wheel
+  // gesture immediately, even if its final few pixels are still pending.
+  cameraMotion.cancel()
   canvas.setPointerCapture(e.pointerId)
   pointers.set(e.pointerId, [e.clientX, e.clientY])
   if (pointers.size === 2) {
@@ -2928,22 +2947,29 @@ canvas.onpointermove = (e) => {
   if (pointers.size >= 2) {
     let [a, b] = [...pointers.values()],
       d = Math.hypot(a[0] - b[0], a[1] - b[1])
-    if (d && pinch) view.zoom = clamp((view.zoom * d) / pinch, 0.5, 3.8)
+    const zoom = d && pinch ? clamp((view.zoom * d) / pinch, 0.5, 3.8) : view.zoom
     pinch = d
+    if (zoom === view.zoom) return
+    if (follow) follow.zoom = null
+    view.zoom = zoom
     view.cameraUpdate()
     drawMap()
     return
   }
   if (!drag) {
+    pointerX = x
+    pointerY = y
     preview(x, y)
     return
   }
-  if (Math.hypot(x - drag.x, y - drag.y) > 4) drag.moved = true
-  if (!drag.moved) return
-  let dx = x - drag.lastX,
-    dy = y - drag.lastY
-  drag.lastX = x
-  drag.lastY = y
+  if (!drag.moved) {
+    if (Math.hypot(x - drag.x, y - drag.y) <= 4) return
+    drag.moved = true
+    if (!drag.paint) {
+      clearGuide()
+      follow = null
+    }
+  }
   if (drag.paint && terrace) {
     gradeLand(drag, y, false)
     return
@@ -2952,8 +2978,19 @@ canvas.onpointermove = (e) => {
     preview(x, y)
     return
   }
-  clearGuide()
-  follow = null
+  // A mouse can report many positions per frame. Retain the last position
+  // and apply the full displacement from the last drawn pose, without easing.
+  drag.nextX = x
+  drag.nextY = y
+}
+function applyDrag() {
+  if (drag?.nextX == null) return
+  const dx = drag.nextX - drag.lastX,
+    dy = drag.nextY - drag.lastY
+  drag.lastX = drag.nextX
+  drag.lastY = drag.nextY
+  drag.nextX = drag.nextY = null
+  if (!dx && !dy) return
   if (drag.orbit) {
     view.yaw -= dx * 0.008
     view.pitch = clamp(view.pitch + dy * 0.006, view.perspective ? 0.07 : 0.22, 1.38)
@@ -2962,6 +2999,7 @@ canvas.onpointermove = (e) => {
   drawMap()
 }
 canvas.onpointerup = (e) => {
+  applyDrag()
   pointers.delete(e.pointerId)
   let start = drag
   drag = null
@@ -2981,21 +3019,19 @@ canvas.onpointercancel = (e) => {
   drag = null
 }
 canvas.onpointerleave = () => {
+  pointerX = pointerY = null
   if (!drag) clearGuide()
 }
 canvas.onwheel = (e) => {
   e.preventDefault()
   if (view.riding || view.walk) return
-  let factor = Math.exp(-clamp(e.deltaY, -240, 240) * 0.0014),
-    old = view.zoom
-  view.zoom = clamp(old * factor, 0.5, 3.8)
-  let f = 1 - old / view.zoom
-  view.pan((e.clientX - innerWidth / 2) * f, (e.clientY - innerHeight / 2) * f)
-  clearGuide()
-  preview(e.clientX, e.clientY)
-  drawMap()
+  if (follow) follow.zoom = null
+  pointerX = e.clientX
+  pointerY = e.clientY
+  cameraMotion.wheel(e)
 }
 window.onresize = () => {
+  cameraMotion.cancel()
   view.resize()
   drawMap()
   positionPanel = null
@@ -3004,6 +3040,8 @@ window.onresize = () => {
   popup.style.bottom = ''
 }
 window.onblur = () => {
+  cameraMotion.cancel()
+  pointerX = pointerY = null
   walkHUD.keys.clear()
   walkHUD.resetStick()
   panKeys.clear()
@@ -3139,6 +3177,9 @@ function frame(now) {
   for (let d = elapsed; d > 0; d -= 0.1) step(s, net, Math.min(0.1, d))
   updateCompany(now, dt)
   if (view.walk) visitFrame(dt)
+  applyDrag()
+  const adjusted = cameraMotion.advance(dt, walkHUD.reduced)
+  if (adjusted) drawMap()
   if (view.walk && !view.riding && panel !== 'coop') {
     if (walkHUD.tick(view.walk, net, dt, view.dirty)) view.dirty = view.cameraChanged = true
   } else if (panKeys.size) {
@@ -3148,7 +3189,7 @@ function frame(now) {
       (has('s', 'arrowdown') - has('w', 'arrowup')) * dt * 490,
     )
     follow = null
-    clearGuide()
+    if (hover !== null) clearGuide()
     drawMap()
   }
   if (follow) {
@@ -3166,6 +3207,8 @@ function frame(now) {
       if (view.cx !== cx || view.cz !== cz || view.zoom !== zoom) view.cameraUpdate()
     } else follow = null
   }
+  // preview() already retains a guide while the pointer covers the same tile.
+  if (adjusted && !drag && pointerX !== null) preview(pointerX, pointerY)
   if (now - tick > 420) {
     tick = now
     if (!coop.guest && autoSave && s.time - lastAuto >= DAY * 3) {
@@ -3199,6 +3242,7 @@ function frame(now) {
     lastTesting = !!selected.testing
     render(true)
   }
+  if (opening) view.prepareWalk(startWalk(s, net, view), now)
   view.frame(elapsed, now, walkHUD.reduced)
   if (opening) {
     opening.remove()

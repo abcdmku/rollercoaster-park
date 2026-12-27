@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { T, Kit } from '../src/kit.js'
+import { atmosphere } from '../src/lighting.js'
 import { newPark } from '../src/park.js'
 import { buildScenery, landscape, optimizeTrees, restoreTrees, tree } from '../src/world.js'
 import { View } from '../src/view.js'
@@ -55,6 +56,76 @@ test('level paths meet edge to edge with no interior walls', () => {
     if (normal.getY(i) === 1) seam.push(position.getZ(i))
   }
   assert.deepEqual(seam.sort(), [-0.5, -0.5, 0.5, 0.5])
+})
+
+test('Fast clips only offscreen scenery and restores complete sections for other views', () => {
+  const { world, camera } = setup()
+  const sections = world.children.filter(
+    (m) => m.userData.ground || (m.userData.staticShadow && !m.isInstancedMesh),
+  )
+  const original = sections.map((m) => m.geometry.index.array.slice())
+  const box = new T.Box3(),
+    vertex = new T.Vector3()
+  function verify(camera) {
+    camera.updateMatrixWorld()
+    const frustum = new T.Frustum().setFromProjectionMatrix(
+      new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    )
+    let submitted = 0
+    for (const [j, mesh] of sections.entries()) {
+      const { index, attributes, drawRange } = mesh.geometry
+      const drawn = mesh.intersectsFrustum(frustum)
+      const count = drawn ? Math.min(drawRange.count, index.count) : 0
+      submitted += count
+      const version = index.version
+      assert.equal(mesh.intersectsFrustum(frustum), drawn)
+      assert.equal(index.version, version, 'stationary views reuse the same GPU buffer')
+      // Every skipped triangle must be wholly outside the camera. Include
+      // overhanging geometry and seams, not just the centre of each tile.
+      const source = original[j]
+      let used = 0
+      for (let i = 0; i < source.length; i += 3) {
+        if (
+          used < count &&
+          source[i] === index.array[used] &&
+          source[i + 1] === index.array[used + 1] &&
+          source[i + 2] === index.array[used + 2]
+        ) {
+          used += 3
+          continue
+        }
+        box.makeEmpty()
+        for (let k = i; k < i + 3; k++)
+          box.expandByPoint(vertex.fromBufferAttribute(attributes.position, source[k]))
+        assert.ok(!frustum.intersectsBox(box))
+      }
+      assert.equal(used, count)
+    }
+    return submitted
+  }
+  const lowPower = atmosphere.lowPower.value
+  try {
+    atmosphere.lowPower.value = true
+    const overview = verify(camera)
+    camera.zoom = 2.4
+    camera.updateProjectionMatrix()
+    assert.ok(verify(camera) < overview * 0.6)
+    const walk = new T.PerspectiveCamera(70, 16 / 9, 0.075, 116)
+    walk.position.set(0, 0.77, 8)
+    verify(walk)
+    walk.rotation.y = Math.PI
+    verify(walk)
+    atmosphere.lowPower.value = false
+    const full = new T.OrthographicCamera(-200, 200, 200, -200, 0.1, 500)
+    full.position.z = 200
+    assert.equal(
+      verify(full),
+      original.reduce((n, a) => n + a.length, 0),
+    )
+    sections.forEach((m, i) => assert.deepEqual(m.geometry.index.array, original[i]))
+  } finally {
+    atmosphere.lowPower.value = lowPower
+  }
 })
 
 test('tree detail reduces submitted triangles and keeps shadows stable while panning', () => {

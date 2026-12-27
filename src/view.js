@@ -24,7 +24,7 @@ export class View {
     this.pixelScale = pixelScale
     this.supersample = supersample
     const touch = window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches
-    this.finish = pixelScale || touch ? 'pixel' : 'classic'
+    this.finish = pixelScale || touch ? 'pixel' : supersample ? 'classic' : 'fine'
     this.canvas = canvas
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -36,6 +36,9 @@ export class View {
     if (supersample) this.budget.select('full')
     this.palette = palettePass(this.renderer, supersample)
     this.cache = new SceneryCache()
+    // Keep the entrance view available without evicting the larger park
+    // image every time X is pressed. Targets allocate only in low power.
+    this.walkCache = new SceneryCache()
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.shadowMap.autoUpdate = false
@@ -111,14 +114,39 @@ export class View {
   setPixelSize(firstPerson) {
     const pixelWalk = firstPerson && this.finish === 'pixel'
     const limit = pixelBudget(this.budget.tier)
+    // Fine pixels use a whole number of display pixels, for both cameras.
+    // A 1080p desktop gets 2px, a small window stays 1:1. At a lower
+    // performance budget, avoid uneven columns on fractional upscales.
+    const fine = this.finish === 'fine'
+    let step = fine ? Math.max(1, Math.round(Math.min(this.w / 1080, this.h / 620))) : 1
+    if (fine && this.lowPower) {
+      const fit = Math.ceil(Math.sqrt((this.w * this.h) / limit))
+      // Keep the software fallback on an integer grid at common desktop
+      // sizes. Don't force tiny windows down to an unreadable resolution.
+      if (Math.min(this.w, this.h) >= fit * 360) step = Math.max(step, fit)
+    }
     const factor = pixelWalk
       ? 1 / (this.pixelScale ?? visitorScale(this.w, this.h))
-      : Math.min(1, Math.sqrt(limit / (this.w * this.h)))
-    const rendering = this.finish === 'pixel' ? 'pixelated' : 'auto'
+      : Math.min(1 / step, Math.sqrt(limit / (this.w * this.h)))
+    const rendering = this.finish === 'pixel' || (fine && factor === 1 / step) ? 'pixelated' : 'auto'
     if (this.canvas.style.imageRendering !== rendering) this.canvas.style.imageRendering = rendering
     const w = Math.max(1, Math.round(this.w * factor)),
       h = Math.max(1, Math.round(this.h * factor))
     if (this.canvas.width !== w || this.canvas.height !== h) this.renderer.setSize(w, h, false)
+  }
+  // Warm the actual first-person pipeline behind the loading screen. Merely
+  // compiling materials leaves the driver's first draw, depth resolve and
+  // buffer uploads on the critical path of the player's first click.
+  prepareWalk(position, now) {
+    if (!position || this.supersample || this.walk || this.riding) return
+    this.walk = position
+    try {
+      this.frame(0, now, true)
+    } finally {
+      this.walk = null
+      this.cameraChanged = true
+      this.budget.reset()
+    }
   }
   cameraUpdate() {
     this.scale = clamp(Math.min(this.w / 40, this.h / 23.6), 19, 72) * this.zoom
@@ -225,6 +253,7 @@ export class View {
     attractions(s, this.world, this.anims, this.trains, retained)
     this.sceneryShadows.prepare(this.world)
     this.cache.prepare(this)
+    this.walkCache.prepare(this)
     this.scene.add(this.world)
     drawDraft(this, s.draft, null, false)
     this.renderer.shadowMap.needsUpdate = true
@@ -418,7 +447,7 @@ export class View {
     restoreTrees(this)
     if (this.treesDirty) {
       this.updateTrees()
-      this.cache.valid = false
+      this.cache.valid = this.walkCache.valid = false
       if (this.sceneryShadows) this.sceneryShadows.invalid = true
       this.renderer.shadowMap.needsUpdate = true
     }
@@ -426,11 +455,12 @@ export class View {
     updateAttractionDetail(this)
     atmosphere.roofs.value = this.rain.update(this, shower, reduced)
     this.water.update(this, this.renderer.shadowMap.needsUpdate)
-    const cached = this.cache.use(this, cut, now)
+    const cache = walker ? this.walkCache : this.cache
+    const cached = cache.use(this, cut, now)
     // A paused park still needs the final sharp frame after a wheel gesture.
-    if (cached && this.cache.ratio.value !== 1) this.dirty = true
+    if (cached && cache.ratio.value !== 1) this.dirty = true
     // The expanded map cache needs the trees just outside the view too.
-    if (!cached || !this.cache.pan) optimizeTrees(this)
+    if (!cached || !cache.pan) optimizeTrees(this)
     if (dt && !cut && !this.lowPower) this.renderer.shadowMap.needsUpdate = true
     this.prevRide = this.riding
     this.palette(this.scene, this.camera, {
@@ -438,7 +468,7 @@ export class View {
       firstPerson,
       lowPower: this.lowPower,
       multisample: this.budget.tier === 0,
-      cache: cached ? this.cache : null,
+      cache: cached ? cache : null,
       boarding,
     })
   }

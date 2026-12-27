@@ -29,9 +29,23 @@ try {
   }
   await click('speed:0')
   await click('views')
-  for (const id of ['artstyle:classic', 'detail:auto'])
+  for (const id of ['artstyle:fine', 'detail:auto'])
     assert(await page.locator('[data-act="' + id + '"]').evaluate((b) => b.classList.contains('on')))
   await click('detail:full')
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  const finePixels = () =>
+    page.waitForFunction(() => {
+      const canvas = document.querySelector('#park')
+      return canvas.width === 960 && canvas.height === 540 && canvas.style.imageRendering === 'pixelated'
+    })
+  await finePixels()
+  await click('close')
+  await page.keyboard.press('x')
+  await page.locator('.walk-hud').waitFor()
+  await finePixels()
+  await page.keyboard.press('x')
+  await page.setViewportSize({ width: 1080, height: 672 })
+  await click('views')
   await click('artstyle:smooth')
   await click('close')
   const smooth = await capture('smooth-day')

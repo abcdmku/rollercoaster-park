@@ -33,6 +33,7 @@ export function palettePass(renderer, supersample = false) {
     clip: { value: new T.Vector2() },
     perspective: { value: false },
     classic: { value: true },
+    fine: { value: false },
     bloom: { value: false },
     ink: { value: true },
     indexed: { value: false },
@@ -65,7 +66,7 @@ export function palettePass(renderer, supersample = false) {
     uniform sampler2D image, zMap, halo, previous;
     uniform vec2 pixel,clip;
     uniform float scale,lamps,boarding;
-    uniform bool perspective,ink,indexed,classic,lowPower,bloom;
+    uniform bool perspective,ink,indexed,classic,fine,lowPower,bloom;
     uniform highp sampler3D swatches;
     vec3 nearestColor(vec3 c){
       return texture(swatches,(clamp(c,0.,1.)*31.+.5)/32.).rgb;
@@ -159,7 +160,12 @@ export function palettePass(renderer, supersample = false) {
       c=pow(max(vec3(0.),c),vec3(.463));
       c=c*vec3(1.023,1.,.985)+vec3(-.012,-.007,.006);
       if(ink) c=classicColor(c);
-      if(indexed) c=nearestColor(c);
+      if(fine){
+        // Quantise the paint itself. Keep a little of the original coverage
+        // so a moving rail or a highlight can still cross a colour step.
+        vec3 levels=vec3(31.,31.,31.);
+        c=mix(c,floor(c*levels+.5)/levels,.72);
+      }else if(indexed) c=nearestColor(c);
       else if(ink&&!classic) c=mix(c,nearestColor(c),.58);
       if(boarding<1.) c=mix(texture2D(previous,tex).rgb,c,smoothstep(0.,1.,boarding));
       gl_FragColor=vec4(c,1.);
@@ -181,6 +187,7 @@ export function palettePass(renderer, supersample = false) {
     const ink = finish !== 'smooth'
     uniforms.indexed.value = firstPerson && finish === 'pixel'
     uniforms.classic.value = finish === 'classic'
+    uniforms.fine.value = finish === 'fine'
     uniforms.bloom.value = !lowPower && (uniforms.lamps.value > 0.05 || cam.position.y < 0)
     if (finish === 'pixel' && !uniforms.swatches.value) {
       const map = new T.Data3DTexture(colorCube(), 32, 32, 32)

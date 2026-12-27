@@ -39,9 +39,30 @@ export class ParkSound {
     try {
       this.enabled = readSetting(storage) !== 'off'
     } catch {}
+    // Opening the system's output device can block the first pointer or key
+    // event for hundreds of milliseconds. Prepare it behind the opening
+    // screen. Decode into memory without connecting the output or starting
+    // any voices until the player interacts.
+    let ready, samples
+    if (this.enabled && window.AudioContext) {
+      try {
+        ready = new AudioContext()
+        if (ready.state === 'running') ready.suspend().catch(() => {})
+        samples = this.decode(ready)
+      } catch {
+        // Some browsers require the constructor itself to run on a gesture.
+      }
+    }
     const unlock = () => {
       if (!this.enabled || !window.AudioContext) return
-      if (!this.ctx) this.load(new AudioContext()).catch(() => {})
+      if (!this.ctx) {
+        try {
+          this.load(ready ?? new AudioContext(), samples).catch(() => {})
+          ready = samples = null
+        } catch {
+          return
+        }
+      }
       if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {})
     }
     window.addEventListener('pointerdown', unlock, { capture: true })
@@ -65,7 +86,19 @@ export class ParkSound {
     if (this.master)
       this.master.gain.setTargetAtTime(this.enabled && !document.hidden ? 0.8 : 0, this.now, 0.022)
   }
-  async load(ctx) {
+  decode(ctx) {
+    return Object.entries(files).map(async ([path, url]) => {
+      const id = path.split('/').pop().split('.')[0]
+      try {
+        const bytes = await (await fetch(url)).arrayBuffer()
+        return [id, await ctx.decodeAudioData(bytes)]
+      } catch {
+        // One unsupported clip shouldn't disable the rest of the park.
+        return [id, null]
+      }
+    })
+  }
+  async load(ctx, samples = this.decode(ctx)) {
     this.ctx = ctx
     const master = (this.master = ctx.createGain())
     const limiter = ctx.createDynamicsCompressor()
@@ -74,10 +107,10 @@ export class ParkSound {
     master.gain.value = 0.8
     master.connect(limiter).connect(ctx.destination)
     await Promise.all(
-      Object.entries(files).map(async ([path, url]) => {
-        const id = path.split('/').pop().split('.')[0]
-        const bytes = await (await fetch(url)).arrayBuffer()
-        const buf = (this.buffers[id] = await ctx.decodeAudioData(bytes))
+      samples.map(async (sample) => {
+        const [id, buf] = await sample
+        if (!buf) return
+        this.buffers[id] = buf
         if (!loops.includes(id)) return
         const voice = this.voice(buf, 0, 1, 0, true)
         this.beds[id] = voice

@@ -1,8 +1,8 @@
 import { Kit, V, T, palette, white, dark, gold, shade, balloon, lit } from './kit.js'
 import { weather, height, pathY, TAU } from './park.js'
-import { disc, shadeMaterial } from './world.js'
+import { shadeMaterial } from './world.js'
 import { surface } from './lighting.js'
-import { compactGuests } from './compactGuests.js'
+import { compactGuests, shareGuestVertices } from './compactGuests.js'
 import { guestPosition, walkHeightAt } from './walk.js'
 
 // Each ring is [height, half width, half depth, z, band colour, x offset].
@@ -467,6 +467,8 @@ export function legShape(k) {
 }
 
 const guestSurface = surface(lit.clone(), 'paint', true)
+// The contact shader draws and feathers the circle inside this square.
+const footprint = new T.PlaneGeometry().rotateX(-Math.PI / 2)
 
 export function avatar(f) {
   const root = new T.Group(),
@@ -541,14 +543,13 @@ export function guests(scene, park) {
   let opacity = 1
   function batch(draw, slots = 760) {
     const kit = new Kit()
-    const object = draw(kit, slots) || kit.mesh(guestSurface)
+    const object = draw(kit, slots) || shareGuestVertices(kit.mesh(guestSurface))
     const inst = new T.InstancedMesh(object.geometry, object.material, slots)
     inst.instanceMatrix.setUsage(T.DynamicDrawUsage)
-    inst.receiveShadow = object.geometry !== disc
+    inst.receiveShadow = object.geometry !== footprint
     inst.frustumCulled = false
     inst.count = 0
-    const fade =
-      object.geometry !== disc && new T.InstancedBufferAttribute(new Float32Array(slots).fill(1), 1)
+    const fade = inst.receiveShadow && new T.InstancedBufferAttribute(new Float32Array(slots).fill(1), 1)
     if (fade) object.geometry.setAttribute('guestOpacity', fade)
     else inst.userData.noMirror = true
     layers.push(inst)
@@ -599,7 +600,7 @@ export function guests(scene, park) {
     k.box(0xefe8b2, 0, 0.1, 0, 0.14, 0.046, 0.111)
     k.box(0xdb4028, 0.035, 0.126, 0, 0.041, 0.046, 0.087)
   })
-  const shadow = batch(() => new T.Mesh(disc, shadeMaterial))
+  const shadow = batch(() => new T.Mesh(footprint, shadeMaterial))
   const matrix = new T.Matrix4(),
     joint = new T.Matrix4(),
     part = new T.Matrix4(),
@@ -633,16 +634,22 @@ export function guests(scene, park) {
       const p = index < s.people.length ? s.people[index] : s.passes[index - s.people.length]
       if (index >= s.people.length && !p.queuing) continue
       if (p.wait > 0 || walker?.watch === p.id || walker?.own === p.id) continue
-      const next = p.route[0],
-        [x, z] = guestPosition(p, position)
+      const next = p.route[0]
+      guestPosition(p, position)
+      const x = position[0],
+        z = position[1]
       let floor = p.line ? walkHeightAt(s, x, z, p) : pathY(s, p.x, p.z)
       if (next && !p.line) floor += (pathY(s, next[0], next[1]) - floor) * p.u
       const y = floor + 0.081
+      const scale = p.job ? 1.06 : 0.86 + (p.seed % 13) * 0.017
+      const umbrella = rain && !p.job && y >= 0 && p.seed % 5 < 3 && !p.balloon
       if (camera) {
         // Include the silhouette reflected in the lake, even when the real
-        // person is above the top of the frame. Balloons need extra headroom.
-        bounds.center.set(x, y + 0.49, z)
-        bounds.radius = p.balloon ? 0.88 : 0.72
+        // person is above the top of the frame. Give the umbrella canopy,
+        // a balloon and the forward tip of the cleaner's broom extra room.
+        bounds.center.set(x, y + (p.balloon ? 0.63 : umbrella ? 0.49 : 0.38) * scale, z)
+        const radius = p.balloon ? 0.75 : umbrella ? 0.68 : p.job === 'cleaner' ? 0.6 : 0.5
+        bounds.radius = radius * scale
         if (!frustum.intersectsSphere(bounds)) {
           if (waterLevel == null) continue
           bounds.center.y = 2 * waterLevel - bounds.center.y
@@ -653,11 +660,9 @@ export function guests(scene, park) {
       if (!opacity) continue
       const i = p.job ? jobs[p.job] : p.seed % 15,
         tint = p.seed % 6
-      const umbrella = rain && !p.job && y >= 0 && p.seed % 5 < 3 && !p.balloon
       // Two footfalls per stride. Only swing a hand if it's unoccupied.
       const moving = p.queuing ? p.lineMoving : next
       const f = moving ? Math.sin(t * (9.4 + (p.seed % 7) * 0.17) + p.seed) : 0
-      const scale = p.job ? 1.06 : 0.86 + (p.seed % 13) * 0.017
       // Clip-space W is the depth for a perspective camera and 1 on the
       // orthographic map. Use projected size to stagger detail changes.
       const depth = clip[3] * x + clip[7] * (y + 0.35) + clip[11] * z + clip[15]

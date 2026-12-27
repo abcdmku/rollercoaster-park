@@ -31,6 +31,47 @@ test('desktop cameras keep full resolution until the player selects a lower budg
   assert.deepEqual(pixels(true), [1280, 720, 'auto'])
   view.finish = 'pixel'
   assert.deepEqual(pixels(true), [480, 270, 'pixelated'])
+  view.finish = 'fine'
+  assert.deepEqual(pixels(false), [960, 540, 'pixelated'])
+  assert.deepEqual(pixels(true), [960, 540, 'pixelated'])
+  view.w = 1280
+  view.h = 720
+  assert.deepEqual(pixels(true), [1280, 720, 'pixelated'])
+  view.w = 2560
+  view.h = 1440
+  assert.deepEqual(pixels(false), [1280, 720, 'pixelated'])
+  view.budget = new FrameBudget(true)
+  assert.deepEqual(pixels(false), [640, 360, 'pixelated'])
+  view.w = 1920
+  view.h = 1080
+  assert.deepEqual(pixels(true), [640, 360, 'pixelated'])
+})
+
+test('walking starts with a reusable entrance view and invalidates it as soon as the guest moves', () => {
+  const camera = new T.PerspectiveCamera(70, 16 / 9, 0.075, 116)
+  const walk = new SceneryCache()
+  const view = {
+    world: new T.Group(),
+    canvas: { width: 640, height: 360 },
+    camera,
+    walkCam: camera,
+    s: {},
+    lighting: 0,
+    lowPower: true,
+  }
+  assert.ok(walk.use(view, false))
+  assert.equal(walk.valid, false)
+  walk.valid = true
+  assert.ok(walk.use(view, false))
+  assert.ok(walk.valid)
+  camera.rotateY(0.01)
+  camera.updateMatrixWorld()
+  assert.equal(walk.use(view, false), false)
+  assert.equal(walk.valid, false)
+  assert.ok(walk.use(view, false))
+  camera.position.z++
+  camera.updateMatrixWorld()
+  assert.equal(walk.use(view, false), false)
 })
 
 test('a still camera reuses opaque scenery while drawing the live train and transparent water', () => {

@@ -1237,8 +1237,12 @@ legend {
 .walk-foot {
   position: absolute;
   bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Keep the small inset shadows aligned to the pixel grid. Translating
+     an odd-width strip by half its width forces a fractional raster pass. */
+  left: 0;
+  right: 0;
+  width: fit-content;
+  margin-inline: auto;
   max-width: calc(100% - 24px);
   display: flex;
   flex-direction: column;
@@ -1448,7 +1452,7 @@ legend {
   .walk-foot {
     left: 134px;
     right: 12px;
-    transform: none;
+    width: auto;
     bottom: 26px;
     align-items: flex-end;
   }
@@ -1587,9 +1591,8 @@ legend {
 .walk-hud.attached .walk-foot {
   width: max-content;
   align-items: center;
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
 }
 .walk-action.bank {
   gap: 2px;
