@@ -202,3 +202,28 @@ test('showers ramp in and out without a dry gap at midnight', () => {
   assert.ok(rainAt(119) > 0 && rainAt(119) < rainAt(117))
   assert.equal(rainAt(120), 0)
 })
+
+test('ride floors have a single visible surface at every inlay', () => {
+  const s = newPark('pine')
+  for (const [type, radius, top] of [
+    ['carousel', 3.11, 0.425],
+    ['swing', 3.34, 0.262],
+    ['ship', 3.34, 0.233],
+    ['drop', 1.43, 0.233],
+    ['tea', 2.39, 0.233],
+  ]) {
+    const park = new T.Scene()
+    const ride = { type, rot: 0, x: 0, z: 0, color: 0x902010 }
+    attractions({ ...s, land: {}, objects: [ride] }, park, [], [])
+    park.updateMatrixWorld(true)
+    const ray = new T.Raycaster(V(), V(0, -1, 0), 0, 0.035)
+    for (let i = 0; i < 23; i++) {
+      const a = ((i + 0.28) * 2 * Math.PI) / 23
+      for (const r of [radius * 0.66, radius - 0.323, radius - 0.061]) {
+        ray.ray.origin.set(r * Math.cos(a), top + 0.019, r * Math.sin(a))
+        const floor = ray.intersectObject(park, true).filter((hit) => Math.abs(hit.point.y - top) < 1e-5)
+        assert.equal(floor.length, 1, type + ' deck at ' + r + ' and ' + a)
+      }
+    }
+  }
+})

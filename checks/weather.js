@@ -34,7 +34,10 @@ try {
       .locator('[data-act="' + name + '"]:visible')
       .first()
       .click()
-  await page.goto(pathToFileURL(process.cwd() + '/dist/Rollercoaster-Park.html').href)
+  const url = process.argv[2] || pathToFileURL(process.cwd() + '/dist/Rollercoaster-Park.html').href
+  const response = await page.goto(url)
+  if (url.startsWith('https:')) assert.equal(response.status(), 200)
+  await page.locator('.brand').waitFor()
   assert.equal(await page.title(), gameName)
   await page.evaluate(() => document.fonts.ready)
   assert.equal(await page.locator('.brand').textContent(), gameName)
@@ -70,7 +73,7 @@ try {
   await act('sound')
   await page.waitForFunction(() => audioCheck.decoded === 16)
   assert.deepEqual(errors, [])
-  console.log('Standalone title, rainy walk, 16 sound effects, six loops and persistent mute OK')
+  console.log('Game title, rainy walk, 16 sound effects, six loops and persistent mute OK')
 } finally {
   await browser.close()
 }

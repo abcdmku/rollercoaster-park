@@ -1,8 +1,10 @@
 # Rollercoaster Park
 
-![Rollercoaster Park with Firebolt and Sky Wheel above the midway](media/Rollercoaster-Park.png)
+**[Play Rollercoaster Park](https://abcdmku.github.io/rollercoaster-park/)** · [Download the game](https://github.com/abcdmku/rollercoaster-park/releases/latest/download/Rollercoaster-Park.zip) · [Watch the demo](https://github.com/abcdmku/rollercoaster-park/releases/latest/download/Rollercoaster-Park-Demo.mp4)
 
-Open [Rollercoaster-Park.html](dist/Rollercoaster-Park.html) from the extracted release in a browser with WebGL 2. From a source checkout, run `npm ci` and `npm run build` first. The standalone file includes the models, sprites, code, fonts and sound effects and runs offline.
+[![Rollercoaster Park with Firebolt and Sky Wheel above the midway](media/Rollercoaster-Park.png)](https://abcdmku.github.io/rollercoaster-park/)
+
+Play in a browser with WebGL 2. For offline play, extract the release and open `dist/Rollercoaster-Park.html`. From a source checkout, run `npm ci` and `npm run build` first. The standalone file includes the models, sprites, code, fonts and sound effects and runs offline.
 
 The starting park has seven operating rides. Select the red Firebolt track and choose **Ride in front**. Drag to look around, then press **Esc** to return. Try the Sky Wheel for a view of the whole plaza.
 
@@ -74,6 +76,8 @@ Press **P** or tap **Friends** while walking. Choose **Host this park** and give
 A room can have one open invitation at a time. It expires after three minutes. Groups are limited to eight players and the capacity of the line and train. You can still use **E** to queue on your own when you haven't joined a group. File saves keep only your own visit. Walking positions and invitations are temporary.
 
 ## Build together
+
+The GitHub Pages version supports solo play and rooms between tabs in one browser profile. For friends on separate devices, use the bundled LAN server described below.
 
 Press **P** or open **Red flag → Multiplayer**. Enter a name and select **Host this park**. In another tab of the same browser profile, open the same game, press **P**, enter the six-character code and choose **Join**. Browser privacy settings can restrict local file communication. In that case use the network option.
 
@@ -213,6 +217,10 @@ Use **Export file** to keep an independent copy or move a park between browsers.
 ## Development
 
 Install dependencies with `npm ci`, then run `npm run dev`. Use `npm run build` to create a static site and the self-contained HTML file. Run `npm test` for simulation, construction, walking and save checks. To run the browser checks, install Chromium with `npx playwright install chromium` and run `npm run playtest`.
+
+Every push to `main` runs the tests, builds the app and publishes `dist` to GitHub Pages. The WebSocket server runs separately. To check the deployed game, run `node checks/weather.js https://abcdmku.github.io/rollercoaster-park/` and `node checks/riders.js https://abcdmku.github.io/rollercoaster-park/`.
+
+To record the 36-second demo, install Chromium with `npx playwright install chromium`, make FFmpeg available on your path and run `npm run demo`. This regenerates the cover and `Rollercoaster-Park-Demo.mp4`. The recording uses a fixed simulation clock and extra samples per pixel. Its original soundtrack was generated with Sound and is only used in the video.
 
 The project uses Three.js and Jersey 10. Their licenses are included with the build. The included ws library is distributed under its MIT license in `node_modules/ws/LICENSE`. The game models are generated from original geometry and its toolbar sprites are drawn on a pixel grid.
 

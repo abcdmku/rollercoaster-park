@@ -17,7 +17,8 @@ import { pathY, height, clamp, goods, PI } from './park.js'
 
 import { guests } from './people.js'
 export class View {
-  constructor(canvas, s) {
+  constructor(canvas, s, { supersample = false, pixelScale } = {}) {
+    this.pixelScale = pixelScale
     this.canvas = canvas
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -25,7 +26,7 @@ export class View {
       alpha: false,
       powerPreference: 'high-performance',
     })
-    this.palette = palettePass(this.renderer)
+    this.palette = palettePass(this.renderer, supersample)
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.shadowMap.autoUpdate = false
@@ -33,10 +34,11 @@ export class View {
     this.players = new FriendModels(this.scene)
     this.scene.background = new T.Color(0x93d5f6)
     this.scene.fog = new T.Fog(0xa8e8ff, 42, 78)
-    this.orbitCam = new T.PerspectiveCamera(50, 1, 0.07, 190)
+    // Reserve depth precision for distant trim without clipping lap bars or guests.
+    this.orbitCam = new T.PerspectiveCamera(50, 1, 0.25, 190)
     this.parkCam = new T.OrthographicCamera(-22, 22, 12, -12, 0.1, 240)
-    this.walkCam = new T.PerspectiveCamera(70, 1, 0.026, 116)
-    this.rideCam = new T.PerspectiveCamera(76, 1, 0.035, 110)
+    this.walkCam = new T.PerspectiveCamera(70, 1, 0.075, 116)
+    this.rideCam = new T.PerspectiveCamera(76, 1, 0.08, 110)
     this.camera = this.cam = this.parkCam
     this.sky = skyDome()
     this.peaks = backdrop()
@@ -87,7 +89,9 @@ export class View {
   }
   setPixelSize(firstPerson) {
     const pixelWalk = firstPerson && !this.noInk
-    const factor = pixelWalk ? 1 / visitorScale(this.w, this.h) : Math.min(1, 1600 / this.w)
+    const factor = pixelWalk
+      ? 1 / (this.pixelScale ?? visitorScale(this.w, this.h))
+      : Math.min(1, 1600 / this.w)
     const w = Math.max(1, Math.round(this.w * factor)),
       h = Math.max(1, Math.round(this.h * factor))
     if (this.canvas.width !== w || this.canvas.height !== h) this.renderer.setSize(w, h, false)

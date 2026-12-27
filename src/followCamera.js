@@ -74,7 +74,8 @@ export class FollowMove {
       cam.position.y += 4 * ease * (1 - ease) * this.lift
       this.center.copy(cam.position)
     }
-    cam.near = Math.max(target.near, distance - 80)
+    // Only the last few metres of a descent need the walk camera's close clip.
+    cam.near = Math.max(target.near, Math.min(0.65, distance * 0.03), distance - 80)
     cam.far = distance + target.far
     cam.updateProjectionMatrix()
     fog.near = distance + lerp(this.fog.near, fog.near, ease)

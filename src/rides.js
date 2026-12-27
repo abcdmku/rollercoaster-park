@@ -162,7 +162,6 @@ function carousel(b, k, group, anims) {
     horses = new Kit()
   k.cyl(0x92332a, 0, 0.135, 0, 3.13, 0.27, 3.13, 32)
   k.cyl(gold, 0, 0.286, 0, 3.17, 0.091, 3.17, 32)
-  k.cyl(0xe69351, 0, 0.37, 0, 3.025, 0.11, 3.025, 32)
   deck(k, 3.11, c, 'carousel')
   k.cyl(c, 0, 1.51, 0, 0.75, 2.34, 0.75, 12)
   k.cyl(gold, 0, 1.43, 0, 0.79, 1.58, 0.79, 12)
@@ -243,7 +242,6 @@ function smallRide(b, k, group, anims) {
     type = b.type,
     r = type === 'drop' ? 1.43 : type === 'tea' ? 2.39 : 3.34
   k.cyl(0x807169, 0, 0.092, 0, r, 0.184, r, 24)
-  k.cyl(white, 0, 0.197, 0, r, 0.064, r, 24)
   deck(k, r, c, type)
   if (type === 'ship') {
     rigging(spin, c)
@@ -265,7 +263,7 @@ function smallRide(b, k, group, anims) {
     }
     spin.box(c, 0, -3.727, 0, 4.11, 0.63, 1.51)
     for (let j of [-1, 1]) {
-      spin.box(c, 2.12 * j, -3.397, 0, 1.12, 0.66, 1.51, 0, 0, 0.55 * j)
+      spin.box(c, 2.12 * j, -3.397, 0, 1.12, 0.66, 1.545, 0, 0, 0.55 * j)
       spin.box(gold, 2.12 * j, -3.016, 0, 1.16, 0.089, 1.57, 0, 0, 0.55 * j)
       spin.glow(0.45).box(gold, 0, -3.356, 0.73 * j, 3.733, 0.108, 0.082)
       for (let x of [-1.9, 1.9]) spin.beam(wood, V(0, 0, 0.666 * j), V(x, -3.32, 0.674 * j), 0.113)
@@ -309,7 +307,6 @@ function smallRide(b, k, group, anims) {
     return
   }
   if (type === 'swing') {
-    k.cyl(0xbb6637, 0, 0.231, 0, 3.214, 0.053, 3.215, 32)
     ring(k, 0xfcaf33, 3.09, 0.263, 0.078, 32)
     ring(k, 0xffdf7b, 2.31, 0.265, 0.049, 32)
     k.cyl(c, 0, 1.86, 0, 0.714, 3.47, 0.346, 16)
@@ -318,8 +315,8 @@ function smallRide(b, k, group, anims) {
     canopy(spin, c, 3.88, 2.47, 1.04, 20)
     for (let i = 0; i < 20; i++) {
       const a = (TAU * i) / 20,
-        p = polar(2.468, a, 3.91)
-      spin.beam(0xf9b637, p, V(0, 4.94, 0), 0.037)
+        p = polar(2.468, a, 3.925)
+      spin.beam(0xf9b637, p, V(0, 4.965, 0), 0.037)
       for (let j = 1; j <= 5; j++) {
         const v = p.clone().lerp(V(0, 4.94, 0), j * 0.15)
         spin.glow(0.89).box(i % 2 ? 0xff9c38 : 0x91fcfe, v.x, v.y, v.z, 0.089, 0.085, 0.089)

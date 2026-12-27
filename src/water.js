@@ -72,10 +72,13 @@ waves.onBeforeCompile = (shader) => {
     vec4 dist=vec4(f.x,1.-f.x,f.y,1.-f.y)+vec4(1.)-banks;
     float edge=min(min(dist.x,dist.y),min(dist.z,dist.w));
     float t=parkTime;
-    vec2 p=floor(uv*38.)/38.;
+    float span=max(length(dFdx(uv)),length(dFdy(uv)));
+    float detail=1.-smoothstep(.025,.095,span);
+    vec2 p=mix(uv,floor(uv*38.)/38.,detail);
     float rip=sin(p.y*16.-p.x*8.+t*2.+sin(p.y*6.+p.x))*.5+sin(p.x*5.-p.y*29.-t*2.6+cos(p.x*5.))*.32;
     float wind=sin(p.x*13.-p.y*6.+t*1.6)*.54+cos(p.y*8.+t*2.5)*.4;
     float grain=waveNoise(floor(vec2(p.x*6.,(p.y-p.x*.29)*24.)+vec2(t*.48,0.)));
+    grain=mix(.5,grain,detail);
     float foam=1.-smoothstep(.06,.14,edge+rip*.05);
     float shallows=1.-smoothstep(.0,.72,edge+wind*.107);
     vec3 eye=(isOrthographic?vec3(0.,0.,1.):normalize(vViewPosition))*mat3(viewMatrix);
@@ -92,12 +95,12 @@ waves.onBeforeCompile = (shader) => {
     float fr=.39+.32*pow(1.-abs(eye.y),3.);
     vec3 waterTint=mix(vec3(.47,.97,.96),vec3(.94,.81,1.),lamps);
     outgoingLight=mix(base,mirror*waterTint,fr+lamps*.15);
-    outgoingLight+=vec3(.2,.67,.72)*(foam*.51+shimmer*.65)*(.92-.65*lamps);
+    outgoingLight+=vec3(.2,.67,.72)*(foam*.51+shimmer*.65*detail)*(.92-.65*lamps);
     outgoingLight*=.94+.16*grain+.045*rip;
     vec3 N=normalize(vec3(wind*.13,1.,rip*.17));
     float spec=pow(max(0.,dot(reflect(-eye,N),sunVector)),115.);
     outgoingLight+=rings*vec3(.39,.65,.84);
-    outgoingLight+=sunTint*(spec*(.18+.61*grain)+smoothstep(.978,1.,grain)*shimmer*.68);
+    outgoingLight+=sunTint*detail*(spec*(.18+.61*grain)+smoothstep(.978,1.,grain)*shimmer*.68);
     #include <opaque_fragment>`,
     )
 }

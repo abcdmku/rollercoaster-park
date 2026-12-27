@@ -84,7 +84,9 @@ function pavingMaterial() {
   const map = new T.DataTexture(pavingPixels(), size, size)
   map.generateMipmaps = true
   map.magFilter = T.NearestFilter
-  map.minFilter = T.NearestMipmapLinearFilter
+  // Keep nearby texels square, but blend receding seams at grazing angles.
+  map.minFilter = T.LinearMipmapLinearFilter
+  map.anisotropy = 4
   map.needsUpdate = true
   m.map = map
   return m

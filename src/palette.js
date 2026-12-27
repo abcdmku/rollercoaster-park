@@ -2,11 +2,13 @@ import { T } from './kit.js'
 import { colorCube } from './visitorPalette.js'
 import { atmosphere } from './lighting.js'
 
-// Keep silhouettes sharp. Only luminous fragments are filtered at reduced resolution.
-export function palettePass(renderer) {
+// Resolve subpixel coverage before quantizing. A rail narrower than one pixel
+// can then move between pixels without blinking in and out of existence.
+export function palettePass(renderer, supersample = false) {
   const depth = new T.DepthTexture(1, 1, T.UnsignedIntType)
   const target = new T.WebGLRenderTarget(1, 1, {
     depthTexture: depth,
+    samples: Math.min(4, renderer.capabilities.maxSamples),
     minFilter: T.NearestFilter,
     magFilter: T.NearestFilter,
   })
@@ -49,6 +51,7 @@ export function palettePass(renderer) {
     }`,
   })
   const material = new T.ShaderMaterial({
+    defines: supersample ? { SUPERSAMPLE: 1 } : {},
     uniforms,
     vertexShader,
     fragmentShader: `varying vec2 tex;
@@ -87,31 +90,29 @@ export function palettePass(renderer) {
     }
     // Opposite samples cancel on a slope. A nearby wall blocks the hemisphere,
     // while unrelated objects far ahead of the surface contribute no occlusion.
-    float cavity(vec2 off,float z,float r){
-      vec2 d=z-vec2(depthAt(tex+off),depthAt(tex-off));
+    float cavity(vec2 uv,vec2 off,float z,float r){
+      vec2 d=z-vec2(depthAt(uv+off),depthAt(uv-off));
       vec2 slope=d/sqrt(d*d+r*r);
       vec2 falloff=1.-smoothstep(vec2(.25),vec2(1.35),abs(d));
       return max(0.,dot(slope,falloff)-.09);
     }
     vec3 glowAt(vec2 off){return texture2D(halo,tex+pixel*off).rgb;}
-    void main(){
-      vec4 source=texture2D(image,tex);
+    vec3 shadePixel(vec2 uv){
+      vec4 source=texture2D(image,uv);
       vec3 c=source.rgb;
-      float z=depthAt(tex);
+      float z=depthAt(uv);
       float unit=perspective?scale/max(.035,z):scale;
-      vec2 p=gl_FragCoord.xy;
-      float noise=hash(p);
       float glow=1.-source.a;
       if(z<clip.y*.995){
         float r=clamp(unit*.235,2.,11.);
         vec2 span=pixel*r;
         float stepZ=r/unit;
-        float occ=cavity(vec2(span.x,0.),z,stepZ)+cavity(vec2(0.,span.y),z,stepZ)
-          +cavity(span*.46,z,stepZ*.65)+cavity(span*vec2(-.46,.46),z,stepZ*.65);
+        float occ=cavity(uv,vec2(span.x,0.),z,stepZ)+cavity(uv,vec2(0.,span.y),z,stepZ)
+          +cavity(uv,span*.46,z,stepZ*.65)+cavity(uv,span*vec2(-.46,.46),z,stepZ*.65);
         c*=1.-vec3(.117,.105,.08)*min(occ,3.65)*(1.-glow);
         if(ink){
-          vec4 nearZ=vec4(depthAt(tex+vec2(pixel.x,0.)),depthAt(tex-vec2(pixel.x,0.)),
-                      depthAt(tex+vec2(0.,pixel.y)),depthAt(tex-vec2(0.,pixel.y)));
+          vec4 nearZ=vec4(depthAt(uv+vec2(pixel.x,0.)),depthAt(uv-vec2(pixel.x,0.)),
+                      depthAt(uv+vec2(0.,pixel.y)),depthAt(uv-vec2(0.,pixel.y)));
           vec4 d=(vec4(z)-nearZ)*min(1.,unit/26.);
           float crease=smoothstep(.13,.53,max(max(d.x,d.y),max(d.z,d.w)));
           float edge=smoothstep(.25,.7,-min(min(d.x,d.y),min(d.z,d.w)));
@@ -126,6 +127,20 @@ export function palettePass(renderer) {
           }
         }
       }
+      return c;
+    }
+    void main(){
+      vec2 p=gl_FragCoord.xy;
+      float noise=hash(p);
+      // For offline capture, average four separately shaded points before
+      // choosing a palette colour. Keep one hard-edged output pixel.
+      #ifdef SUPERSAMPLE
+        vec2 q=pixel*.25;
+        vec3 c=.25*(shadePixel(tex+q)+shadePixel(tex-q)
+          +shadePixel(tex+vec2(q.x,-q.y))+shadePixel(tex+vec2(-q.x,q.y)));
+      #else
+        vec3 c=shadePixel(tex);
+      #endif
       if(lamps>.05||perspective){
         vec3 light=glowAt(vec2(0.))*.25;
         for(int i=0;i<8;i++){
@@ -164,8 +179,9 @@ export function palettePass(renderer) {
       uniforms.swatches.value = map
     }
     renderer.getDrawingBufferSize(size)
-    if (size.x !== target.width || size.y !== target.height) {
-      target.setSize(size.x, size.y)
+    const factor = supersample ? 2 : 1
+    if (size.x * factor !== target.width || size.y * factor !== target.height) {
+      target.setSize(size.x * factor, size.y * factor)
       glow.setSize(Math.max(1, Math.ceil(size.x / 3)), Math.max(1, Math.ceil(size.y / 3)))
       delta.set(1 / size.x, 1 / size.y)
     }

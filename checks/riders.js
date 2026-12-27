@@ -5,7 +5,8 @@ try {
   let p = await b.newPage({ viewport: { width: 690, height: 488 } })
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))
-  await p.goto(pathToFileURL(process.cwd() + '/dist/Rollercoaster-Park.html').href)
+  await p.goto(process.argv[2] || pathToFileURL(process.cwd() + '/dist/Rollercoaster-Park.html').href)
+  await p.locator('[data-act=menu]').first().waitFor()
   for (let [i, name] of [
     'Sky Wheel',
     'Carousel',

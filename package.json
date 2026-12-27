@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node --test",
     "dev": "vite",
+    "demo": "node scripts/record.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "playtest": "npm run build && node checks/play.js && node checks/riders.js && node checks/light.js && node checks/walk.js && node checks/weather.js && node checks/follow.js && node checks/visit.js && node checks/expansion.js && node checks/transit.js && node checks/signals.js && node checks/coop.js && node checks/friends.js",

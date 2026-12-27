@@ -43,6 +43,10 @@ foliage.onBeforeCompile = (shader) => {
     float leaf=fract(dot(fract(cell*vec3(.121,.213,.433)),cell.yzx+13.6));
     vec3 patchID = floor(leafPosition*5.);
     float cluster=fract(dot(fract(patchID*vec3(.146,.241,.442)),patchID.zxy+9.89));
+    vec3 footprint = fwidth(leafPosition);
+    float span = max(max(footprint.x,footprint.y),footprint.z);
+    leaf = mix(leaf,.5,smoothstep(.035,.115,span));
+    cluster = mix(cluster,.5,smoothstep(.09,.28,span));
     diffuseColor.rgb *= .60+.65*leaf+.35*cluster;
   `,
     )

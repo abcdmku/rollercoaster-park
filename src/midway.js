@@ -12,11 +12,33 @@ export function deck(k, r, c, style) {
     const a = (i * TAU) / n,
       b = ((i + 1) * TAU) / n
     const tone = ship ? 0xa76c41 : classic ? 0xe0934d : style === 'swing' ? 0xbd653f : 0xffda9d
-    const band = (color, lo, hi, y) =>
-      k.face(color, polar(lo, a, y), polar(lo, b, y), polar(hi, b, y), polar(hi, a, y))
-    band(shade(tone, i % 2 ? 0.86 : 1.08), 0, r - 0.36, height)
-    band(shade(c, 0.62), r - 0.35, r - 0.1, height)
-    band(gold, r - 0.1, r - 0.018, height)
+    // The inlays form the top of the platform. A second cap at this height
+    // would fight the wedges in the depth buffer as the camera moved.
+    const band = (color, lo, hi) =>
+      k.face(
+        color,
+        polar(lo, a, height),
+        polar(lo, b, height),
+        polar(hi, b, height),
+        polar(hi, a, height),
+      )
+    const inner = r - 0.35
+    k.face(
+      shade(tone, i % 2 ? 0.86 : 1.08),
+      V(0, height, 0),
+      polar(inner, b, height),
+      polar(inner, a, height),
+    )
+    band(shade(c, 0.62), inner, r - 0.1)
+    band(gold, r - 0.1, r)
+    const base = classic ? 0.33 : 0.18
+    k.face(
+      classic ? 0xe69351 : white,
+      polar(r, a, base),
+      polar(r, a, height),
+      polar(r, b, height),
+      polar(r, b, base),
+    )
     const v = polar(r - 0.224, (a + b) / 2, height + 0.014)
     k.box(i % 2 ? white : gold, v.x, v.y, v.z, 0.17, 0.026, 0.17, PI / 4 - (a + b) / 2)
   }
