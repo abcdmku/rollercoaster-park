@@ -324,10 +324,10 @@ test('showers ramp in and out without a dry gap at midnight', () => {
 
 test('ride floors have a single visible surface at every inlay', () => {
   const s = newPark('pine')
-  for (const [type, radius, top] of [
+  for (const [type, radius, top, aspect = 1] of [
     ['carousel', 3.11, 0.425],
     ['swing', 3.34, 0.262],
-    ['ship', 3.34, 0.233],
+    ['ship', 3.34, 0.233, 0.69],
     ['drop', 1.43, 0.233],
     ['tea', 2.39, 0.233],
   ]) {
@@ -339,7 +339,7 @@ test('ride floors have a single visible surface at every inlay', () => {
     for (let i = 0; i < 23; i++) {
       const a = ((i + 0.28) * 2 * Math.PI) / 23
       for (const r of [radius * 0.66, radius - 0.323, radius - 0.061]) {
-        ray.ray.origin.set(r * Math.cos(a), top + 0.019, r * Math.sin(a))
+        ray.ray.origin.set(r * Math.cos(a), top + 0.019, r * Math.sin(a) * aspect)
         const floor = ray.intersectObject(park, true).filter((hit) => Math.abs(hit.point.y - top) < 1e-5)
         assert.equal(floor.length, 1, type + ' deck at ' + r + ' and ' + a)
       }

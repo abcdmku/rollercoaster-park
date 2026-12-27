@@ -1,6 +1,7 @@
 import { active, goods, key } from './park.js'
 import { queueEntry } from './operations.js'
 import { partyLimit, passFor, pocket, queueParty } from './visit.js'
+import { nearby } from './walk.js'
 
 export const swatches = [
   '#ff5753',
@@ -14,11 +15,9 @@ export const swatches = [
 ]
 const path = (net, p) => net.links[key(Math.round(p.x), Math.round(p.z))]
 export function byGate(net, p, at) {
-  if (!p || p.travelling || Math.hypot(p.x - at[0], p.z - at[1]) > 1.52) return false
-  return (
-    key(Math.round(p.x), Math.round(p.z)) === key(...at) ||
-    !!path(net, p)?.some(([x, z]) => x === at[0] && z === at[1])
-  )
+  if (!p || p.travelling || p.trip) return false
+  const site = nearby(p, net)
+  return !!site && key(...site.at) === key(...at)
 }
 function cleanPose(net, pose) {
   if (!pose || ![pose.x, pose.z, pose.yaw].every(Number.isFinite) || !path(net, pose)) return null

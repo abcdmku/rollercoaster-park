@@ -21,7 +21,7 @@ Press **X**, click **Walk** by the calendar, or choose **Red flag → Walk as a 
 - **WASD** moves you along the paths. Hold **Shift** to run. Drag to look around, or press **C** for mouse look in a supported browser and click to release the pointer. For keyboard-only play, the up and down arrows move, left and right turn, and Page Up and Page Down tilt your view.
 - **On touchscreens**, drag the lower-left stick to move and swipe elsewhere to look. Push beyond the edge of the stick to run.
 - **M** opens the **Park guide**. Hover over a ride or food stand in the list, or focus it with **Tab**, to see your route on the illustrated map. Select a destination or a point on the map to walk there automatically. Look around on the way or steer to take over. Try the eastern path under the pond in **Copper Valley**.
-- **E** uses the action shown near a ride entrance or food stand. You can also click or tap the action.
+- **E** uses the action shown at the back of a queue or near a food stand. You can also click or tap the action.
 - **F** follows a nearby guest in first person. Press **F** again to take control at their location.
 - **H** hides or shows the walking controls. **L** changes the light. You can keep walking while the park is paused with **Space**.
 - **X** or **Exit walk** returns to your previous management view. **Esc** closes the guide or cancels a route first.
@@ -75,7 +75,7 @@ Use **Red flag → New park → Copper Valley** to try a two-station Mini Railwa
 Press **P** or tap **Friends** while walking. Choose **Host this park** and give your friends the six-character code. To play from other computers or phones, [start the included LAN server](#play-on-several-devices) first. Two tabs in the same browser profile can also play together offline.
 
 - Choose **Walk with friends** or **Back to walk**. Each walker wears a coloured cap and a name tag. The dots on the park guide match the players' colours. Open **Friends** to chat, **Meet** on a path near another walker or **Follow** them through the park. Steer to take over again.
-- At a ride entrance choose **Ride together**. You can use **M** to find the specific ride and station. The invitation shows the fare per person. Friends choose **Join & walk** to head there automatically. If you stop on the way, **Go to gate** restarts the walk.
+- At the back of a ride’s queue choose **Ride together**. You can use **M** to find the specific ride and station. The invitation shows the fare per person. Friends choose **Join & walk** to head there automatically. If you stop on the way, **Go to gate** restarts the walk.
 - When everyone you want has accepted, choose **Queue together**. The group waits for everyone to arrive and for enough space in the same line. The host controls the clock. The first train with enough room reserves seats for the group. Friends walk through the gate one at a time and pay as they board. You can leave the line for free until then.
 - Use **Look at** to turn to your seatmate and **Look ahead** to turn back. Larger groups ride in pairs where seats are available. If the group has an odd number of people, the last person rides without a seatmate. Everyone who stays aboard gets off at the same stop.
 
@@ -108,8 +108,9 @@ Use **Red flag → New park → Juniper Pier** to open the waterfront park. Take
 3. Pick a station length from three to six tiles. Press **R** to turn the platform. Click level ground with space along the sides for gates. The arrow shows where the train will leave.
 4. Choose a straight or turn, slope and bank. A yellow section previews the next piece. Red indicates a problem, with the reason shown in the window. Choose **Build**, press **Enter** or click on the map to lay a piece at the displayed price. **Back** refunds the last section and puts it back in the preview.
 5. For a first circuit, try two **Chain lift** sections, one steep descent and a **Loop**. Choose **Return to station** to review a proposed route and its cost. Accept it or cancel and build the return yourself. The last rail must join the station at the same height and heading. If the search finds no short route, extend or adjust the track.
-6. Select **Place gates**, then click two highlighted tiles beside the station, first for the entrance and then for the exit. **Choose gates for me** favors tiles near connected paths.
-7. Connect both gates to the park entrance with footpaths. Select the ride and press **Test**. You can ride in front during a test. Check the **Operations** tab for results, then choose **Open** to admit guests.
+6. Select **Place gates**. Click two different highlighted tiles beside the station, first for the green entrance and then for the red exit. **Auto-place gates & queue** can lay the first queue tile for $18 when there’s space.
+7. Paint at least **one separate Queue path tile** beside the entrance. Connect the back of the line and the exit to regular footpaths that lead to the park gate. **Ride controls** shows what’s missing at each station.
+8. Select **Test** for a closed test run. You can ride in front during a test. Check the **Operations** tab for results, then choose **Open** to admit guests.
 
 For a quick start, select any track system and click the design under **Ready to build**. Press **R** to rotate, then click level ground. The entire circuit is priced before placement. Press **Back** to change its final sections or **Place gates** to finish.
 
@@ -136,7 +137,7 @@ For a ready-made route, select **Junction Line** in any custom track family. It 
 
 ## Add stations and tunnels
 
-**Surface stations.** While laying custom track, return to 0 m over level, dry land. Pick **Station 2**, check the preview and build. Repeat for up to six stations on one continuous circuit. Each platform needs an entrance and an exit with paths to the park gate. The numbered buttons switch platforms and the gate tool moves on once both gates are placed. **Choose gates for me** fills missing gates across the route. For a ready-made example, choose **Rides → Mini Railway → Cavern Express**.
+**Surface stations.** While laying custom track, return to 0 m over level, dry land. Pick **Station 2**, check the preview and build. Repeat for up to six stations on one continuous circuit. Each platform needs its own entrance, queue and exit. The numbered buttons switch platforms and the gate tool moves on once both gates are placed. **Auto-place gates & queue** works across the route. For a ready-made example, choose **Rides → Mini Railway → Cavern Express**.
 
 **Underground stations.** Before placing your first station, use the **Platform** control to pick a depth from 3 to 8 m. The price includes excavation and lift access. For a later station, descend in **Tunnel** mode to at least 3 m and select the next numbered station. Follow the preview and leave at least 2.7 m of cover throughout the station hall. You can mix surface and underground stops or run the whole circuit underground. The return must still match the depth and direction of the first platform.
 
@@ -152,7 +153,8 @@ Guests pick a nearby station with space in its queue, pay when they board and ge
 
 ## Paths and landscapes
 
-- Select **Paths** and drag to paint. Use **Queue path** for a single continuous line out from an entrance. Each tile in the line holds three waiting guests. Guests board in arrival order and can abandon a long wait. Use **Boardwalk** over water.
+- Select **Paths** and drag to paint. Every ride, including a flat ride or an underground station, needs at least one **Queue path** tile beyond its entrance. Each additional tile holds three guests. Guests enter at the striped posts and leave through the red exit. Keep through traffic on ordinary paths and use **Boardwalk** over water.
+- Removing the last queue tile or cutting off the exit closes the ride. In older parks, select a closed ride and use **Edit gates** or **Build queue** to repair its connections, then choose **Open**. Existing buildings and paths stay in place when you load a save.
 - The scenery catalogue includes a lighthouse, beach hut and sailboat. Sailboats need a level three-by-three patch of water.
 - To build a bridge, select **Build forward** and start on a connected path. Choose a direction, **Up** and **Build**. Continue **Level**, then **Down** and **Level** to meet the ground. A ramp connects at its ends. Use a level tile before turning.
 - Select **Terrain** and adjust the brush size from one to seven tiles. Choose **Drag to shape**, then drag up or down to preview a change in height. Release to commit. Other tools paint water, sand or grass.

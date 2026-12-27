@@ -13,11 +13,11 @@ import {
   polar,
   pennant,
   palette,
-  fence,
 } from './kit.js'
 import { RideKit as Kit } from './rideKit.js'
 import { rideInstances } from './rideInstances.js'
 import { PI, TAU } from './park.js'
+import { deckBays, deckRail, roundGates } from './midway.js'
 
 // Turn a painted profile around the centre. Consecutive panels meet at
 // exactly the same edge, without hidden cylinder lids or overlapping trim.
@@ -99,7 +99,9 @@ function rider(k, x, y, z, i) {
   k.blob(0xffba79, x, y + 0.235, z, 0.238)
   k.blob(i % 2 ? 0x66392a : 0x362136, x, y + 0.315, z, 0.244, 0.14, 0.231)
 }
-function base(k, r, c) {
+function base(k, r, b) {
+  const c = b.color
+  const gap = roundGates(k, b, r, 0.311)
   turned(k, 24, [
     [0, 0.311, (i) => (i % 2 ? 0xf0bd7c : 0xe3a665)],
     [r - 0.41, 0.311, c],
@@ -111,14 +113,17 @@ function base(k, r, c) {
   for (let j = 0; j < 24; j++) {
     let a = (j * TAU) / 24,
       v = polar(r - 0.06, a)
-    k.cyl(c, v.x, 0.494, v.z, 0.047, 0.48)
-    k.glow().blob(j % 2 ? red : gold, v.x, 0.746, v.z, 0.14)
+    if (!gap(a, 0)) {
+      k.cyl(c, v.x, 0.494, v.z, 0.047, 0.48)
+      k.glow().blob(j % 2 ? red : gold, v.x, 0.746, v.z, 0.14)
+    }
+    if (!gap(a + PI / 24, TAU / 24))
+      k.beam(c, polar(r - 0.06, a, 0.64), polar(r - 0.06, a + TAU / 24, 0.64), 0.055)
   }
-  ring(k, c, r - 0.06, 0.64, 0.055)
 }
 function planes(b, k, group, anims) {
   let c = b.color
-  base(k, 3.43, c)
+  base(k, 3.43, b)
   k.cyl(teal, 0, 1.27, 0, 0.59, 2.21, 0.34, 12)
   k.cyl(white, 0, 2.216, 0, 0.692, 0.35, 0.67, 12)
   k.cyl(c, 0, 2.454, 0, 0.657, 0.137, 0.602, 12)
@@ -197,7 +202,7 @@ function planes(b, k, group, anims) {
 }
 function lookout(b, k, group, anims) {
   const c = b.color
-  base(k, 2.36, c)
+  base(k, 2.36, b)
   k.cyl(white, 0, 5.74, 0, 0.524, 11.23, 0.391, 12)
   for (let i = 0; i < 6; i++) {
     let v = polar(0.425, (i * PI) / 3)
@@ -253,9 +258,10 @@ function orbit(b, k, group, anims) {
   const c = b.color
   k.box(steel, 0, 0.097, 0, 10.41, 0.196, 5.881)
   k.box(0xdac7a1, 0, 0.224, 0, 10.22, 0.088, 5.76)
+  const bays = deckBays(k, b, 5, 2.76, 0.268)
   for (let side of [-1, 1]) {
-    fence(k, V(-5, 0.26, side * 2.762), V(5, 0.26, side * 2.762), c)
-    fence(k, V(5 * side, 0.26, -2.76), V(5 * side, 0.26, 2.76), c)
+    deckRail(k, bays, V(-5, 0.26, side * 2.762), V(5, 0.26, side * 2.762), c)
+    deckRail(k, bays, V(5 * side, 0.26, -2.76), V(5 * side, 0.26, 2.76), c)
     for (let j of [-1, 1]) {
       const foot = V(3.11 * j, 0.28, side * 2.41),
         apex = V(0, 5.637, side * 1.794)

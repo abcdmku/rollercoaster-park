@@ -18,7 +18,7 @@ import {
   polar,
 } from './kit.js'
 import { PI, TAU, goods, rng, height, ground, key, near, LIMIT } from './park.js'
-import { trestle } from './site.js'
+import { trestle, queueEdges, queueRails } from './site.js'
 import { beacon, boat } from './effects.js'
 import { Lake } from './water.js'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -97,13 +97,15 @@ import { basement, excavations, passage } from './underground.js'
 const scenery = new WeakMap()
 export function retainScenery(s, world) {
   const tunnels = [],
+    gates = [],
     props = []
   for (const b of s.objects) {
     if (b.blueprint) tunnels.push([b.foot, b.clearance, b.buried])
+    if (b.ports) for (const stop of [b, ...(b.stops || [])]) gates.push(stop.ports)
     if (goods[b.type].group === 'scenery') props.push([b.id, b.type, b.x, b.z, b.rot])
   }
   const layers = [
-    { draw: landscape, key: JSON.stringify([s.land, s.paths, s.decks, tunnels]) },
+    { draw: landscape, key: JSON.stringify([s.land, s.paths, s.decks, tunnels, gates]) },
     { draw: decorations, key: JSON.stringify([s.land, props]) },
   ]
   const old = scenery.get(world)
@@ -117,7 +119,7 @@ export function retainScenery(s, world) {
   }
   return layers
 }
-export function buildScenery(s, world, anims, layers = retainScenery(s)) {
+export function buildScenery(s, world, anims, layers = retainScenery(s), net) {
   for (const layer of layers) {
     if (layer.meshes) {
       world.add(...layer.meshes)
@@ -126,7 +128,7 @@ export function buildScenery(s, world, anims, layers = retainScenery(s)) {
     } else {
       const start = world.children.length,
         first = anims.length
-      layer.lake = layer.draw(s, world, anims)
+      layer.lake = layer.draw(s, world, anims, net)
       layer.meshes = world.children.slice(start)
       layer.anims = anims.slice(first)
       layer.forest = forests.get(world)
@@ -263,9 +265,10 @@ function tileSide(k, c, x, z, a, b, bottom, top) {
   k.face(c, V(l, bottom, u), V(l, top, u), V(r, top, v), V(r, bottom, v))
 }
 
-export function landscape(s, scene, anims) {
+export function landscape(s, scene, anims, net) {
   const uv = []
   const holes = excavations(s),
+    edgesByTile = queueEdges(net),
     sub = new Kit()
   let land = new SceneryKit(),
     sections = new Map(),
@@ -400,6 +403,7 @@ export function landscape(s, scene, anims) {
       }
       let path = s.paths[i]
       if (!path) continue
+      const access = edgesByTile.get(i)
       let plank = path === 'plank',
         queue = path === 'queue',
         brick = path === 'brick'
@@ -413,10 +417,9 @@ export function landscape(s, scene, anims) {
       if (s.decks?.[i]) {
         const deck = s.decks[i],
           floor = Math.min(deck.low, deck.low + deck.rise) * 0.38
-        if (floor < y - 0.01) {
-          trestle(sub, x, z, deck, color, floor - 0.15, s)
-          passage(detail, s, x, z, deck, h)
-        } else trestle(detail, x, z, deck, color, h, s)
+        const buried = floor < y - 0.01
+        trestle(buried ? sub : detail, x, z, deck, color, buried ? floor - 0.15 : h, s, access)
+        if (buried) passage(detail, s, x, z, deck, h, access)
         continue
       }
       const pavingStart = land.vertices * 3
@@ -438,6 +441,10 @@ export function landscape(s, scene, anims) {
         tileSide(land, plank ? wood : 0xc18b59, x, z, a, b, bottom, top)
       }
       tileUV(land, uv, pavingStart, x, z, path)
+      if (access) {
+        queueRails(detail, x, top, z, access)
+        continue
+      }
       for (let [a, b] of edges) {
         let dx = a - x,
           dz = b - z,

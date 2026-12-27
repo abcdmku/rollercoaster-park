@@ -20,7 +20,7 @@ import { pathY, height, clamp, goods, PI } from './park.js'
 
 import { guests } from './people.js'
 export class View {
-  constructor(canvas, s, { supersample = false, pixelScale } = {}) {
+  constructor(canvas, s, { supersample = false, pixelScale, net } = {}) {
     this.pixelScale = pixelScale
     this.supersample = supersample
     const touch = window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches
@@ -84,7 +84,7 @@ export class View {
     this.ray = new T.Raycaster()
     this.home()
     this.resize()
-    this.rebuild(s)
+    this.rebuild(s, net)
   }
   home() {
     this.cx = 0
@@ -239,7 +239,7 @@ export class View {
     this.scene.remove(group)
     this.dirty = true
   }
-  rebuild(s) {
+  rebuild(s, net) {
     const retained = retainAttractions(s, this.world)
     const scenery = retainScenery(s, this.world)
     this.clear(this.world)
@@ -249,7 +249,7 @@ export class View {
     this.trains = []
     invalidateMap(s)
     bakeLights(s)
-    this.lake = buildScenery(s, this.world, this.anims, scenery)
+    this.lake = buildScenery(s, this.world, this.anims, scenery, net)
     attractions(s, this.world, this.anims, this.trains, retained)
     this.sceneryShadows.prepare(this.world)
     this.cache.prepare(this)

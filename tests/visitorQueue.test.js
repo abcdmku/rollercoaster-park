@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { connect, key, newPark, pathY, step } from '../src/park.js'
+import { building, connect, key, newPark, pathY, step } from '../src/park.js'
 import { queueApproach, queueTiles } from '../src/operations.js'
 import { poseInLine } from '../src/queue.js'
-import { Outing } from '../src/outing.js'
-import { passFor, queueParty, rideParty, transactVisit } from '../src/visit.js'
+import { byGate, Outing } from '../src/outing.js'
+import { passFor, queueParty, rideParty, serviceSites, transactVisit } from '../src/visit.js'
 import {
   entrances,
+  guideTarget,
   guestPosition,
   interaction,
   look,
@@ -38,6 +39,53 @@ function fixture(mode = 'pine') {
   return { s, net, group }
 }
 
+test('a one-square queue has one joining point, separate from the exit and next-door shop', () => {
+  const s = newPark('free')
+  const ride = building(s, 'tea', 0, 8, 0, {
+    ports: { in: [0, 11, 1], out: [1, 11, 1] },
+    open: true,
+  })
+  const kiosk = building(s, 'drink', -2, 12)
+  s.paths['0,11'] = s.paths['0,12'] = 'queue'
+  const net = connect(s)
+  const tail = [0, 12]
+  assert.deepEqual(
+    entrances(net).map((site) => site.at),
+    [tail],
+  )
+  assert.equal(interaction(s, net, { x: 0, z: 12 }).ride, ride)
+  assert(byGate(net, { x: 0, z: 12 }, tail))
+  assert(!serviceSites(s, net).some((d) => key(...d.at) === key(...tail)))
+  assert.equal(interaction(s, net, { x: 0, z: 13 }).ride, kiosk)
+  for (const [x, z] of [ride.access, ride.egress]) {
+    assert.equal(interaction(s, net, { x, z }), null)
+    assert(!byGate(net, { x, z }, tail))
+  }
+
+  const camera = startWalk(s, net, { cx: 0, cz: 13 })
+  assert(!walkTo(camera, net, ride.access, 'Gate'))
+  assert(!walkTo(camera, net, ride.egress, 'Exit'))
+  for (const x of [0, 1]) {
+    Object.assign(camera, { x, z: 12, yaw: 0 })
+    walkStep(camera, net, { forward: 1, run: true }, 0.6)
+    assert.deepEqual(tileOf(camera), [x, 12])
+  }
+  // After the ride, walk back out of the exit and around to the line.
+  Object.assign(camera, { x: 1, z: 11 })
+  assert(walkTo(camera, net, tail, ride.name))
+  for (let i = 0; camera.trip && i < 200; i++) walkStep(camera, net, {}, 0.05)
+  assert.deepEqual(tileOf(camera), tail)
+  assert(byGate(net, camera, tail))
+
+  s.paths['0,12'] = 'path'
+  const changed = connect(s)
+  assert.deepEqual(entrances(changed), [])
+  assert(!byGate(changed, camera, tail))
+  const order = { kind: 'queue', id: ride.id, index: 0, price: ride.price }
+  assert.throws(() => transactVisit(s, changed, 'solo', order))
+  assert(!passFor(s, 'solo'))
+})
+
 test('walkers merge onto the centerline before joining, including the last tick of the route', () => {
   const g = { x: 2, z: 0, route: [[3, 0]], target: 9, u: 0, seed: 3 }
   const out = []
@@ -61,6 +109,7 @@ test('the guide and camera enter at the tail, follow the bend and leave on the c
   const trail = queueTiles(net, b, 0)
   assert.deepEqual(site.at, trail.at(-1))
   assert.notDeepEqual(site.at, b.access)
+  for (const tile of trail) assert.deepEqual(guideTarget(net, ...tile), site.at)
   const camera = startWalk(s, net, { cx: 0, cz: 0 })
   assert(walkTo(camera, net, site.at, site.name))
   for (let i = 0; camera.trip && i < 1200; i++) walkStep(camera, net, {}, 0.05)
@@ -92,6 +141,11 @@ test('the guide and camera enter at the tail, follow the bend and leave on the c
   transactVisit(s, net, 'solo', { ...order, kind: 'leave' })
   assert.deepEqual([me.x, me.z], here)
   assert.equal(me.spent, 0)
+  camera.attached = null
+  assert(!interaction(s, net, camera))
+  assert(walkTo(camera, net, site.at, site.name))
+  for (let i = 0; camera.trip && i < 200; i++) walkStep(camera, net, {}, 0.05)
+  assert(byGate(net, camera, site.at))
 })
 
 test('an invitation gathers everyone at the tail and remote avatars use the live queue pose', () => {

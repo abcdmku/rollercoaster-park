@@ -13,32 +13,6 @@ const outward = [
 ]
 const place = (index) => index * spacing - 0.3
 
-function gateNormal(stop) {
-  if (stop.ports?.in) return outward[stop.ports.in[2]]
-  // On older rides with automatic access, infer which side faces the path.
-  const x = stop.access[0] - stop.x,
-    z = stop.access[1] - stop.z
-  return outward[Math.abs(x) > Math.abs(z) ? (x > 0 ? 0 : 2) : z < 0 ? 3 : 1]
-}
-
-// Trace from the gate towards the midway. A painted tile belongs to only one
-// station, even when two nearby entrances connect to the same strip of paint.
-export function queueTrail(s, net, stop, claimed) {
-  if (!stop.access) return []
-  const tiles = [stop.access]
-  while (tiles.length < 40) {
-    const tail = tiles.at(-1).join(',')
-    const next = net.links[tail]?.find((tile) => {
-      const k = tile.join(',')
-      return s.paths[k] === 'queue' && !claimed.has(k) && !net.ports[k]
-    })
-    if (!next) break
-    tiles.push(next)
-    claimed.add(next.join(','))
-  }
-  return tiles
-}
-
 // Round the bend at each tile centre with a short quadratic curve. Position
 // and facing use the same tangent so both walkers and their cameras turn
 // gradually. The gate normal also gives single-tile lines their direction.
@@ -50,8 +24,8 @@ export function poseInLine(p, trail, stop) {
   const i = Math.max(0, Math.min(trail.length - 1, Math.round(p.lineDistance)))
   const [x, z] = trail[i]
   const prev = trail[i - 1],
-    next = trail[i + 1]
-  const gate = gateNormal(stop)
+    next = trail[i + 1] || stop.queueMouth
+  const gate = outward[stop.ports.in[2]]
   const dx = prev ? x - prev[0] : gate[0],
     dz = prev ? z - prev[1] : gate[1]
   const turnX = next ? next[0] - x - dx : 0,

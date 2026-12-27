@@ -43,8 +43,10 @@ export function pier() {
   path(9, -2, 9, 7)
   path(-21, 0, 21, 0, 'brick')
   path(-18, 8, -16, 8, 'queue')
-  path(2, -3, 4, -3, 'queue')
-  path(12, 8, 17, 8, 'queue')
+  path(2, -3, 3, -3, 'queue')
+  path(2, 8, 4, 8, 'queue')
+  path(12, 8, 16, 8, 'queue')
+  path(-9, -3, -7, -3, 'queue')
   function clear(x, z) {
     delete s.land[key(x, z)]
   }
@@ -52,7 +54,10 @@ export function pier() {
     ['flume', 2, -4, 'Foam Falls'],
     ['timber', -16, 7, 'Redwood Run'],
   ]) {
-    for (let i = 0; i < 4; i++) clear(x + i, z)
+    for (let i = 0; i < 4; i++) {
+      clear(x + i, z)
+      clear(x + i, z + 1)
+    }
     const bp = { ...template(family), x, z }
     const n = connect(s)
     changeDraft(s, n, bp)
@@ -172,12 +177,17 @@ export function valley() {
     for (let u = x; u <= a; u++) for (let v = z; v <= b; v++) s.paths[key(u, v)] = t
   }
   road(0, 6, 1, 11)
-  road(-14, 6, 14, 7)
-  road(-14, -2, 14, -1, 'path')
+  // Leave the centre lane of each midway clear between opposing stations.
+  road(-14, 6, 14, 8)
+  road(-14, -3, 14, -1, 'path')
   road(13, 0, 14, 5, 'plank')
   road(-15, -2, -14, 7, 'plank')
-  road(-10, 6, -9, 6, 'queue')
+  road(-11, 6, -10, 6, 'queue')
   road(1, -1, 3, -1, 'queue')
+  road(-8, -3, -6, -3, 'queue')
+  road(4, -3, 6, -3, 'queue')
+  road(5, 8, 7, 8, 'queue')
+  road(-7, 8, -5, 8, 'queue')
   const bp = { ...cavernLine(), x: -10, z: 5 }
   changeDraft(s, connect(s), bp)
   const train = complete(s, connect(s))
@@ -228,12 +238,12 @@ export function valley() {
         s.land[key(x, z)] = { h: 0, kind: 'water' }
     }
   for (let [type, x, z, start, end, d] of [
-    ['wheel', -6, -5, -8, -4, 1],
-    ['planes', 6, -6, 4, 8, 1],
-    ['carousel', 7, 11, 5, 9, 3],
-    ['lookout', -8, 10, -7, -9, 3],
+    ['wheel', -6, -6, -8, -4, 1],
+    ['planes', 6, -7, 4, 8, 1],
+    ['carousel', 7, 12, 5, 9, 3],
+    ['lookout', -8, 11, -7, -9, 3],
   ]) {
-    const gate = d === 1 ? -2 : 7
+    const gate = d === 1 ? -3 : 8
     building(s, type, x, z, 0, {
       ports: { in: [start, gate, d], out: [end, gate, d] },
       running: true,
@@ -241,16 +251,16 @@ export function valley() {
     })
   }
   for (const [type, x, z] of [
-    ['burger', -3, 9],
-    ['drink', -12, -4],
-    ['ice', -12, 9],
-    ['balloons', -1, -3],
-    ['gift', 11, -4],
-    ['toilet', 1, -4],
-    ['bench', 3, 8],
-    ['hut', 11, 8],
-    ['lamp', -1, 8],
-    ['arch', -2, 11],
+    ['burger', -3, 10],
+    ['drink', -12, -5],
+    ['ice', -12, 10],
+    ['balloons', -1, -4],
+    ['gift', 11, -5],
+    ['toilet', 1, -5],
+    ['bench', 3, 9],
+    ['hut', 11, 9],
+    ['lamp', -1, 9],
+    ['arch', -2, 12],
   ])
     building(s, type, x, z)
   const used = new Set(s.objects.flatMap((b) => cells(b).map((c) => key(...c))))
@@ -258,7 +268,7 @@ export function valley() {
     for (let x = -26; x <= 26; x++) {
       const k = key(x, z)
       if (used.has(k) || s.paths[k] || ground(s, x, z).kind === 'water') continue
-      if (z === 1 || z === 4 || z === 8 || z === -3) {
+      if (z === 1 || z === 4 || z === 9 || z === -4) {
         building(
           s,
           x % 6 === 0 ? 'lamp' : x % 5 === 0 ? 'flag' : x % 3 === 0 ? 'flowers' : 'hedge',
@@ -293,16 +303,20 @@ export function junction() {
     for (let a = x; a <= x2; a++) for (let b = z; b <= z2; b++) s.paths[key(a, b)] = type
   }
   road(0, 7, 1, 11)
-  road(-16, 5, 15, 6, 'brick')
-  road(-16, -5, 15, -4)
+  road(-16, 5, 15, 7, 'brick')
+  road(-16, -6, 15, -4)
   road(14, -3, 15, 4, 'plank')
   road(-16, -3, -15, 4, 'plank')
-  road(-10, 5, -9, 5, 'queue')
+  road(-11, 5, -10, 5, 'queue')
   road(1, -4, 3, -4, 'queue')
+  road(-10, -6, -8, -6, 'queue')
+  road(4, -6, 5, -6, 'queue')
+  road(-9, 7, -7, 7, 'queue')
+  road(6, 7, 8, 7, 'queue')
   road(-14, 6, -14, 13)
   road(-14, 13, 1, 13)
-  road(1, 14, 14, 14, 'plank')
-  road(14, 7, 14, 13, 'plank')
+  road(1, 15, 14, 15, 'plank')
+  road(14, 7, 14, 14, 'plank')
   changeDraft(s, connect(s), { ...junctionLine(), x: -10, z: 4 })
   const rail = complete(s, connect(s))
   for (const [i, x, z] of [
@@ -330,12 +344,12 @@ export function junction() {
     challenge: { goal: 'sales', target: 16000, days: 90 },
   })
   for (const [type, x, z, a, b, d] of [
-    ['wheel', -7, -8, -10, -5, 1],
-    ['junior', 7, -9, 5, 9, 1],
-    ['ship', -7, 9, -9, -5, 3],
-    ['swing', 8, 10, 6, 10, 3],
+    ['wheel', -7, -9, -10, -5, 1],
+    ['junior', 7, -10, 5, 7, 1],
+    ['ship', -7, 10, -9, -5, 3],
+    ['swing', 8, 11, 6, 10, 3],
   ]) {
-    const gate = d === 1 ? -5 : 6
+    const gate = d === 1 ? -6 : 7
     building(s, type, x, z, 0, {
       ports: { in: [a, gate, d], out: [b, gate, d] },
       running: true,
@@ -343,17 +357,17 @@ export function junction() {
     })
   }
   for (const [type, x, z] of [
-    ['gift', -12, 8],
-    ['drink', -2, 8],
-    ['ice', 3, 8],
-    ['burger', -1, -7],
-    ['toilet', -13, -7],
-    ['balloons', 12, 7],
-    ['balloons', 2, -6],
+    ['gift', -12, 9],
+    ['drink', -2, 9],
+    ['ice', 3, 9],
+    ['burger', -1, -8],
+    ['toilet', -13, -8],
+    ['balloons', 12, 8],
+    ['balloons', 2, -7],
     ['lighthouse', -7, 0],
     ['sailboat', 2, 0],
-    ['arch', -1, 11],
-    ['arch', 2, 11],
+    ['arch', -1, 12],
+    ['arch', 2, 12],
   ])
     building(s, type, x, z)
   const used = new Set(s.objects.flatMap((b) => cells(b).map((c) => key(...c))))
@@ -368,7 +382,7 @@ export function junction() {
         continue
       }
       if (used.has(k) || s.paths[k]) continue
-      if (z === 3 || z === -2 || z === 7 || z === 12) {
+      if (z === 3 || z === -2 || z === 8 || z === 13) {
         building(
           s,
           x % 6 === 0

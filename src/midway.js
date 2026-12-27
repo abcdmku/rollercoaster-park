@@ -1,13 +1,103 @@
-import { V, white, dark, shade, red, wood, gold, teal, polar, ring } from './kit.js'
-import { TAU, PI } from './park.js'
+import { V, white, dark, shade, red, wood, gold, teal, polar, ring, fence } from './kit.js'
+import { TAU, PI, goods } from './park.js'
+import { vectors } from './track.js'
+
+// Booth locations are world coordinates, while each ride is modelled in
+// its unrotated frame. Start the connecting steps at the inside threshold.
+export function gateBays(b) {
+  return Object.values(b.ports || {})
+    .filter(Boolean)
+    .map(([x, z, dir]) => {
+      x -= b.x
+      z -= b.z
+      for (let i = 0; i < b.rot; i++) [x, z] = [-z, x]
+      const [dx, dz] = vectors[(dir + (b.rot || 0)) % 4]
+      return { x: x - dx * 0.46, z: z - dz * 0.46, dx, dz }
+    })
+}
+
+export function steps(k, bay, x, z, height, width = 0.465) {
+  const dx = x - bay.x,
+    dz = z - bay.z
+  const length = Math.hypot(dx, dz)
+  const n = Math.min(4, Math.ceil(length / 0.28))
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n
+    const h = 0.076 + (height - 0.076) * t
+    k.box(
+      i % 2 ? 0xe8b67d : 0xd59a62,
+      bay.x + dx * t,
+      h / 2,
+      bay.z + dz * t,
+      length / n,
+      h,
+      width,
+      -Math.atan2(dz, dx),
+    )
+  }
+}
+
+// Map the outermost booth on each side to a separate landing, even when
+// two booths meet around a corner of a deck smaller than its footprint.
+export function deckBays(k, b, rx, rz, height) {
+  const { w, d } = goods[b.type]
+  return gateBays(b).map((bay) => {
+    const x = bay.dx ? rx * bay.dx : (bay.x * (rx - 0.4)) / Math.floor(w / 2)
+    const z = bay.dz ? rz * bay.dz : (bay.z * (rz - 0.4)) / Math.floor(d / 2)
+    steps(k, bay, x, z, height)
+    return { ...bay, x, z }
+  })
+}
+
+// Split a straight railing only on the side that actually has a booth.
+export function deckRail(k, bays, a, b, paint, height) {
+  const axis = a.x === b.x ? 'z' : 'x'
+  const sign = Math.sign(axis === 'x' ? a.z : a.x)
+  const gaps = bays
+    .filter((bay) => (axis === 'x' ? bay.dz : bay.dx) === sign)
+    .map((bay) => bay[axis])
+    .sort((a, b) => a - b)
+  let start = a[axis]
+  function section(end) {
+    if (end - start < 0.11) return
+    const p = a.clone(),
+      q = b.clone()
+    p[axis] = start
+    q[axis] = end
+    fence(k, p, q, paint, height)
+  }
+  for (const at of gaps) {
+    section(Math.min(b[axis], at - 0.38))
+    start = Math.max(start, at + 0.38)
+  }
+  section(b[axis])
+}
+
+export function roundGates(k, b, radius, height, aspect = 1) {
+  const angles = gateBays(b).map((bay) => {
+    const angle = Math.atan2(bay.z / aspect, bay.x)
+    const end = polar(radius - 0.059, angle)
+    steps(k, bay, end.x, end.z * aspect, height)
+    return angle
+  })
+  return (angle, span) => angles.some((a) => Math.cos(angle - a) > Math.cos(0.31 / radius + span / 2))
+}
 
 // Cast-metal edging, inlaid wedges and turned posts are modelled in the
 // attraction's frame. The same details appear in the catalogue thumbnails.
-export function deck(k, r, c, style) {
+export function deck(k, r, b) {
+  const style = b.type,
+    c = b.color
   const classic = style === 'carousel',
     ship = style === 'ship'
   const height = classic ? 0.425 : style === 'swing' ? 0.262 : 0.233
   const n = classic ? 32 : 24
+  // The pirate ship has a 7 by 5 footprint. An unscaled circular deck
+  // protrudes by almost a tile through the gates on its long sides.
+  const aspect = ship ? 0.69 : 1
+  const gap = roundGates(k, b, r, height, aspect)
+  if (ship) k.frame.scale(V(1, 1, aspect))
+  if (!classic) k.cyl(0x807169, 0, 0.092, 0, r, 0.184, r, 24)
   for (let i = 0; i < n; i++) {
     const a = (i * TAU) / n,
       b = ((i + 1) * TAU) / n
@@ -49,20 +139,20 @@ export function deck(k, r, c, style) {
   for (let i = 0; i < n; i++) {
     const a = (i * TAU) / n,
       b = ((i + 1) * TAU) / n
-    // Recesses between sections leave the entrances open.
-    if (i % (n / 4) < 2) continue
+    if (gap((a + b) / 2, TAU / n)) continue
     const v = polar(radius, a)
     k.cyl(shade(c, 0.54), v.x, 0.26, v.z, 0.065, 0.475, 0.05, 6)
     k.cyl(white, v.x, 0.421, v.z, 0.056, 0.23, 0.056, 6)
     k.blob(gold, v.x, 0.574, v.z, 0.114)
     for (const h of [0.295, 0.518])
       k.beam(h > 0.4 ? white : c, polar(radius, a, h), polar(radius, b, h), 0.046)
-    if ((i + 1) % (n / 4) === 0) {
+    if (gap(b + PI / n, TAU / n)) {
       const end = polar(radius, b)
       k.cyl(white, end.x, 0.29, end.z, 0.061, 0.52, 0.05, 6)
       k.blob(gold, end.x, 0.57, end.z, 0.114)
     }
   }
+  if (ship) k.at()
 }
 
 export function sunWheel(k, c, h, sign) {
@@ -83,23 +173,21 @@ export function sunWheel(k, c, h, sign) {
   k.glow(0.83).blob(gold, 0, h, z + sign * 0.246, 0.389, 0.389, 0.212)
 }
 
-export function boardwalk(k, c) {
+export function boardwalk(k, c, bays) {
   for (let i = 0; i < 31; i++) {
     k.box(i % 2 ? 0xd89959 : 0xe6aa68, (i - 15) * 0.227, 0.221, 0, 0.217, 0.016, 3.36)
   }
   for (let side of [-1, 1]) {
     k.box(c, 0, 0.137, side * 1.816, 7.38, 0.116, 0.065)
     k.box(white, 0, 0.199, side * 1.846, 7.41, 0.053, 0.08)
-    for (const opening of [-1, 1]) {
-      k.box(wood, opening * 1.88, 0.085, side * 1.862, 1.075, 0.152, 0.34)
-      k.box(0xffc274, opening * 1.88, 0.17, side * 1.862, 1.079, 0.04, 0.342)
-      k.box(gold, opening * 1.88, 0.217, side * 1.816, 1.084, 0.03, 0.125)
-    }
+    const gap = (x, r) => bays.some((bay) => bay.dz === side && Math.abs(bay.x - x) < r)
     for (let j = -6; j <= 6; j++) {
       const x = j * 0.538
-      k.box(c, x, 0.432, 1.676 * side, 0.064, 0.46, 0.086)
-      k.blob(gold, x, 0.692, 1.676 * side, 0.115)
-      if (j < 6 && j !== 3 && j !== -4) {
+      if (!gap(x, 0.3)) {
+        k.box(c, x, 0.432, 1.676 * side, 0.064, 0.46, 0.086)
+        k.blob(gold, x, 0.692, 1.676 * side, 0.115)
+      }
+      if (j < 6 && !gap(x + 0.269, 0.55)) {
         k.box(shade(c, 0.6), x + 0.269, 0.386, 1.674 * side, 0.486, 0.215, 0.058)
         k.box(white, x + 0.269, 0.385, 1.679 * side, 0.133, 0.133, 0.074, 0, 0, 0.785)
       }

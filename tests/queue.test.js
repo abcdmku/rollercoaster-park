@@ -74,13 +74,13 @@ test('legacy lines recover their places, then survive shortening, closure and re
   const restored = decodePark(JSON.stringify(s)).s
   const [a, b] = restored.people
   assert(a.lineDistance < 0 && b.lineDistance > 0)
-  restored.paths['-16,9'] = 'path'
+  restored.paths['-17,9'] = 'path'
   const net = connect(restored)
   const shortened = net.byId[ride.id]
-  assert.equal(shortened.waiting, 3)
-  assert.equal(net.queuesBack.get(shortened), restored.people[2])
-  assert(restored.people.slice(3).every((p) => !p.line && !p.target))
-  assert.equal(a.line[0], b.line[0])
+  assert.equal(shortened.queueLength, 1)
+  assert.equal(shortened.waiting, 6)
+  assert.equal(net.queuesBack.get(shortened), restored.people[5])
+  assert(restored.people.slice(6).every((p) => !p.line && !p.target))
   assert(a.line[1] < b.line[1])
   shortened.open = false
   connect(restored)

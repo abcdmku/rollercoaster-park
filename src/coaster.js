@@ -6,6 +6,7 @@ import { familyOf } from './families.js'
 import { carCount, registerTrack } from './operations.js'
 import { railBed, steelRails, trainShed, vehicle, spray } from './railArt.js'
 import { platform, brakePost } from './site.js'
+import { gateBays, deckRail, steps } from './midway.js'
 import { count as trainCount, markers, clearAhead, pitch, headOffset } from './blocks.js'
 import { steelSupports } from './supports.js'
 import { rideInstances } from './rideInstances.js'
@@ -134,6 +135,7 @@ export function coaster(b, k, group, animations, trains) {
     }
   }
   const family = familyOf(b)
+  const bays = custom ? [] : gateBays(b)
   // Lamp housings follow the track frame, including the bank through each bend.
   const radius = family === 'custom' ? 0.281 : family === 'flume' ? 0.46 : 0.368
   for (let i = 0; i < count; i += 3) {
@@ -152,7 +154,7 @@ export function coaster(b, k, group, animations, trains) {
     steelSupports(k, frames)
   } else railBed(k, frames, family, c)
   if (main) {
-    gardens(k)
+    gardens(k, bays)
     // Alternating steps beside the chain lift.
     for (let i = 0; i < 45; i++) {
       let { p, right } = frames[i],
@@ -176,8 +178,10 @@ export function coaster(b, k, group, animations, trains) {
     for (let m of [-1, 1]) {
       const column = z + m * 0.585
       k.box(gold, x, 0.463, z + m * 0.393, 3.29, 0.021, 0.062)
-      for (let n of [-1, 0, 1]) {
-        const post = x + 1.42 * n
+      // Centre the front columns between the four available boarding bays.
+      const columns =
+        m < 0 ? [x - 1.42, x, x + 1.42] : main ? [-5.5, -4.5, -3.5, -2.5] : [-2.5, -1.5, -0.5, 0.38]
+      for (const post of columns) {
         k.box(white, post, 1.088, column, 0.098, 1.28, 0.091)
         k.box(deep, post, 0.65, column, 0.139, 0.39, 0.14)
         k.closeUp = true
@@ -191,10 +195,13 @@ export function coaster(b, k, group, animations, trains) {
       k.box(white, x, 1.663, column, 3.53, 0.094, 0.105)
       pennant(k, x + 1.54 * m, 2.077, z, gold)
     }
-    fence(k, V(x - 1.57, 0.46, z + 0.69), V(x + 1.57, 0.46, z + 0.69), white)
+    const apron = main ? -4.5 : -1.5
+    k.box(0x987052, apron, 0.221, z + 0.787, 3.82, 0.442, 0.189)
+    deckRail(k, bays, V(apron - 1.87, 0.446, z + 0.804), V(apron + 1.87, 0.446, z + 0.804), white)
+    for (const bay of bays) steps(k, bay, bay.x, z + 0.86, 0.442, 0.615)
   } else {
     if (b.blueprint) {
-      platform(k, b.blueprint, c, 0, 0, -(b.blueprint.depth || 0))
+      platform(k, b.blueprint, c, 0, 0, -(b.blueprint.depth || 0), b.ports)
       for (const st of b.stops || []) platform(k, st, c, st.x - b.x, st.z - b.z, st.h)
       stationHall(group, b)
       tunnel(group, frames)
@@ -429,7 +436,7 @@ function coasterCar(body, deep) {
 }
 
 // Plant the inside of the circuit while keeping the inversion and station clear.
-function gardens(k) {
+function gardens(k, bays) {
   let r = rng(154)
   function shrub(x, z, size) {
     for (let j = 0; j < 6; j++) {
@@ -493,7 +500,7 @@ function gardens(k) {
     [4.242, 2.46],
     [5.5, 4.43],
     [2.684, 4.43],
-    [-6.5, 4.44],
+    [-6.88, 4.44],
   ])
     shrub(x, z, 0.68 + r() * 0.5)
   for (let i = 0; i < 37; i++) {
@@ -503,17 +510,17 @@ function gardens(k) {
       k.blob(j % 2 ? white : gold, x + r() * 0.38, 0.068, z + r() * 0.39, 0.082, 0.12, 0.082)
   }
   for (let i = 0; i < 9; i++) k.blob(0x989985, 3.35 + r() * 1.918, 0.126, 3 + r(), 0.579, 0.57, 0.562)
-  fence(k, V(-5.78, 0, 5.367), V(7.32, 0, 5.367), white, 0.447, 21)
+  deckRail(k, bays, V(-6.54, 0, 5.367), V(7.32, 0, 5.367), white, 0.447)
   fence(k, V(7.32, 0, 5.367), V(7.32, 0, -5.36), white, 0.447, 18)
   fence(k, V(-7.32, 0, -5.36), V(7.32, 0, -5.36), white, 0.447, 23)
   for (let [x, z] of [
-    [-5.81, 5.36],
+    [-6.54, 5.36],
     [7.32, 5.36],
     [7.32, -5.36],
     [7.32, 0.25],
   ])
     pennant(k, x, 0, z, red, 1.42)
-  let start = V(-5.68, 1.8, 5.09),
+  let start = V(-6.51, 1.8, 5.09),
     end = V(1.232, 1.8, 5.09)
   for (let p of [start, end]) k.cyl(0x80391c, p.x, 0.9, p.z, 0.053, 1.8)
   for (let i = 0; i < 13; i++) {

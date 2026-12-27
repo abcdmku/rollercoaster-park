@@ -1,3 +1,5 @@
+import { connectStations } from './access.js'
+import { gateChoices } from './build.js'
 import { pier, valley, junction } from './scenarios.js'
 import { gameName } from './identity.js'
 import { stationHeight } from './blocks.js'
@@ -170,7 +172,8 @@ export function building(s, type, x, z, rot = 0, opts = {}) {
     id: s.next++,
     name: (type === 'custom' ? 'Custom Coaster' : g.name) + (n ? ' ' + (n + 1) : ''),
     price: g.price,
-    open: true,
+    open: !g.thrill || !!(opts.ports?.in && opts.ports.out),
+    ...(g.thrill ? { ports: { in: null, out: null } } : {}),
     rides: 0,
     income: 0,
     condition: 100,
@@ -230,6 +233,7 @@ export function restorePerson(p) {
     wait: undefined,
     last: undefined,
     served: undefined,
+    departing: undefined,
     seated: undefined,
     train: undefined,
     resting: undefined,
@@ -306,21 +310,28 @@ export function newPark(mode = 'pine') {
     road(-1, 2, 5, 6)
     road(2, 7, 3, 10)
     road(-1, 7, -1, 10)
-    road(16, 7, 19, 7)
     road(-7, 11, -7, 25)
     road(-7, 25, 1, 25)
+    // Keep the end of each queue on the public side of the gates.
     road(-18, 3, -17, 3, 'queue')
     road(-17, 3, -17, 9, 'queue')
     road(-16, 9, -15, 9, 'queue')
     road(-13, 9, -13, 9)
-    road(-5, -7, -5, -5)
-    road(3, -3, 8, -3, 'queue')
-    road(8, 7, 13, 7, 'queue')
+    road(3, -3, 4, -3, 'queue')
+    road(7, -2, 8, -1)
     road(13, 8, 13, 9, 'queue')
+    road(11, 8, 11, 9)
     road(-8, -7, -8, -5, 'queue')
-    road(2, -12, 6, -12)
-    road(-20, -10, -13, -10)
+    road(-5, -7, -5, -5)
+    road(-20, -10, -19, -10)
+    road(-18, -10, -16, -10, 'queue')
+    road(-14, -10, -13, -10)
+    road(-13, -8, -13, -8)
     road(-20, -9, -20, -4)
+    road(3, -12, 3, -11, 'queue')
+    road(6, -12, 6, -11)
+    road(2, -10, 10, -10)
+    road(16, 7, 16, 9, 'queue')
     function ride(id, x, z, entry, exit) {
       add(id, x, z, 0, {
         ports: { in: entry, out: exit },
@@ -330,11 +341,11 @@ export function newPark(mode = 'pine') {
     }
     ride('rocket', -9, 3, [-15, 9, 1], [-13, 9, 1])
     ride('wheel', 6, -6, [4, -3, 1], [8, -3, 1])
-    ride('carousel', 11, 4, [13, 8, 1], [7, 4, 2])
+    ride('carousel', 11, 4, [13, 8, 1], [11, 8, 1])
     ride('swing', -6, -11, [-8, -7, 1], [-5, -7, 1])
-    ride('drop', -15, -8, [-16, -10, 3], [-14, -10, 3])
+    ride('drop', -15, -8, [-16, -10, 3], [-13, -8, 0])
     ride('ship', 5, -15, [3, -12, 1], [6, -12, 1])
-    ride('tea', 17, 4, [16, 7, 1], [18, 7, 1])
+    ride('tea', 17, 4, [16, 7, 1], [20, 4, 0])
     add('fountain', 2, 4)
     add('burger', -4, 13)
     add('ice', 5, 9)
@@ -351,7 +362,9 @@ export function newPark(mode = 'pine') {
     // The promenade widens around the fountain and the ride entrances.
     for (let b of s.objects) if (b.type !== 'gate') for (let c of cells(b)) delete s.paths[key(...c)]
   } else if (mode === 'lake') {
-    road(-5, 10, 6, 10)
+    road(-2, 10, 6, 11)
+    road(-3, 10, -3, 11, 'queue')
+    road(-3, 12, -1, 12)
     add('tea', -2, 7, 0, { ports: { in: [-3, 10, 1], out: [-1, 10, 1] } })
     add('drink', 3, 8)
     add('oak', -4, 11)
@@ -510,89 +523,74 @@ export function newPark(mode = 'pine') {
   return s
 }
 
-function connectPaths(s) {
-  const links = {},
-    queue = [[0, 20]],
-    tiles = [],
-    tileIndex = {}
-  for (let i = 0; i < queue.length; i++) {
-    let [x, z] = queue[i],
-      k = key(x, z)
-    if (links[k] || !s.paths[k]) continue
-    tileIndex[k] = tiles.length
-    tiles.push(queue[i])
-    links[k] = near(x, z).filter((c) => pathLink(s, x, z, ...c))
-    for (let c of links[k]) if (!links[key(...c)]) queue.push(c)
-  }
-  return { links, tiles, tileIndex }
-}
-
-// A verified correction with unchanged paths, land and decks can reuse the
-// path graph. Station access and queue footprints still depend on the rides.
+// Build the public network before assigning shops, seats or destinations.
 export function connect(s, previous) {
-  const { links, tiles, tileIndex, edges } = previous || connectPaths(s)
   const occupied = {},
     below = {},
     ports = {},
     places = [],
-    byId = {}
-  for (let b of s.objects) {
-    let g = goods[b.type],
-      spots = cells(b)
+    byId = {},
+    rides = []
+  for (const b of s.objects) {
     byId[b.id] = b
-    for (let c of spots) {
+    if (goods[b.type].thrill) rides.push(b)
+    for (const c of cells(b)) {
       const k = key(...c)
       if (b.buried?.[k] !== undefined) below[k] = b
       else occupied[k] = b
     }
-    if (g.time) {
-      let adj = (b.type === 'custom' ? [[b.x, b.z]] : spots)
-        .flatMap((c) => near(...c))
-        .filter((c) => links[key(...c)] && Math.abs(pathY(s, ...c) - height(s, b.x, b.z)) < 0.38)
-      adj.sort(
-        (a, c) =>
-          (s.paths[key(...c)] === 'queue') - (s.paths[key(...a)] === 'queue') ||
-          Math.hypot(a[0] - b.x, a[1] - b.z) - Math.hypot(c[0] - b.x, c[1] - b.z),
-      )
-      b.access = adj[0] || null
-      if (b.ports) {
-        for (const stop of [b, ...(b.stops || [])]) {
-          let entry = stop.ports.in?.slice(0, 2),
-            exit = stop.ports.out?.slice(0, 2)
-          for (let c of [entry, exit]) if (c) ports[key(...c)] = b
-          stop.access = entry && exit && links[key(...entry)] && links[key(...exit)] ? entry : null
-          stop.connected = !!stop.access
-          stop.egress = exit || null
-        }
-        if (b.stops?.some((stop) => !stop.access)) b.access = null
-      }
-      if (active(b)) places.push(b)
-    }
   }
-  const net = { links, occupied, below, ports, places, byId, tiles, tileIndex, edges }
-  compileLines(s, net, goods)
-  // Leave the painted lines clear of idle visitors, including on opening day.
-  net.inLine = new Uint8Array(tiles.length)
-  for (const trail of net.lines.values()) for (const c of trail) net.inLine[tileIndex[key(...c)]] = 1
-  net.trees =
-    previous && net.inLine.every((v, i) => v === previous.inLine[i]) ? previous.trees : new Map()
-  net.walk = tiles.filter((c, i) => c[1] < 20 && !net.inLine[i])
-  if (!net.walk.length) net.walk.push([0, 20])
+  const net = { occupied, below, ports, places, byId, rides }
+  connectStations(s, net, previous)
+  const { links, tileIndex } = net
+  const publicPath = (c) => tileIndex[key(...c)] < net.publicCount
+  for (const b of s.objects) {
+    const g = goods[b.type]
+    if (!g.time) continue
+    if (!g.thrill) {
+      const adj = cells(b)
+        .flatMap((c) => near(...c))
+        .filter((c) => publicPath(c) && Math.abs(pathY(s, ...c) - height(s, b.x, b.z)) < 0.38)
+      adj.sort((a, c) => Math.hypot(a[0] - b.x, a[1] - b.z) - Math.hypot(c[0] - b.x, c[1] - b.z))
+      b.access = adj[0] || null
+    }
+    if (active(b)) places.push(b)
+  }
+  compileLines(net)
   for (let p of s.people) {
-    if (!links[key(p.x, p.z)]) {
-      unload(p)
-      p.x = 0
-      p.z = 20
-      continue
-    }
-    if (p.route.some((c) => !links[key(...c)])) unload(p)
-    if (!p.target) continue
     const b = byId[p.target]
-    if (!b || !active(b) || !platform(b, p.board)?.access) {
-      unload(p)
+    const station = platform(b, p.board)
+    if ((p.target && (!b || !active(b) || !station?.access)) || !links[key(p.x, p.z)]) {
+      unload(p, p.seated ? station : null)
+      if (!links[key(p.x, p.z)]) {
+        // Releasing a line after a path edit should leave its guests near
+        // the attraction, even when the old gate no longer has a route.
+        let distance = Infinity
+        let nearest = [0, 20]
+        for (let i = 0; i < net.publicCount; i++) {
+          const at = net.tiles[i]
+          const d = (at[0] - p.x) ** 2 + (at[1] - p.z) ** 2
+          if (d < distance) {
+            distance = d
+            nearest = at
+          }
+        }
+        ;[p.x, p.z] = nearest
+      }
       continue
     }
-    if (p.queuing || p.seated || p.served) continue
+    // A new gate can break an edge even if both of its tiles still exist.
+    let from = [p.x, p.z]
+    for (const at of p.route) {
+      if (!links[key(...from)]?.some(([x, z]) => x === at[0] && z === at[1])) {
+        p.route = []
+        p.u = 0
+        p.approach = undefined
+        break
+      }
+      from = at
+    }
+    if (!p.target || p.queuing || p.seated || p.served) continue
     // Old saves targeted the gate. Extending a line can also move the tail
     // while a guest is walking there. Keep the step already in progress.
     const to = queueEntry(net, b, p.board)
@@ -603,15 +601,14 @@ export function connect(s, previous) {
     }
     if (p.route.length || p.approach) p.approach = queueApproach(net, b, p.board)
   }
-  compileOperations(s, net, goods)
+  compileOperations(s, net)
   net.seating = s.objects
     .filter((b) => b.type === 'bench' || b.type === 'umbrella')
-    .flatMap((b) => near(b.x, b.z).filter((c) => links[key(...c)]))
+    .flatMap((b) => near(b.x, b.z).filter(publicPath))
   return net
 }
-// Cache one compact breadth-first tree per destination. Walkways expand
-// first so a queue is never a shortcut. Allow crossing one as a last resort
-// in parks where a painted queue is the only link between paths.
+// All station paths are dead ends, so even a shortest route between two
+// midway tiles can never cut through a line or cross a gate.
 export function findRoute(net, from, to) {
   const start = net.tileIndex[key(...from)],
     end = net.tileIndex[key(...to)]
@@ -622,15 +619,12 @@ export function findRoute(net, from, to) {
     net.edges ??= net.tiles.map((c) => net.links[key(...c)].map((n) => net.tileIndex[key(...n)]))
     tree = new Int16Array(net.tiles.length).fill(-1)
     tree[end] = end
-    const deferred = []
-    for (const queue of [[end], deferred]) {
-      for (const a of queue) {
-        for (const b of net.edges[a]) {
-          if (tree[b] !== -1) continue
-          tree[b] = a
-          if (net.inLine[b]) deferred.push(b)
-          else queue.push(b)
-        }
+    const queue = [end]
+    for (const a of queue) {
+      for (const b of net.edges[a]) {
+        if (tree[b] !== -1) continue
+        tree[b] = a
+        queue.push(b)
       }
     }
     if (net.trees.size >= 80) net.trees.delete(net.trees.keys().next().value)
@@ -664,11 +658,11 @@ export function plan(s, p, net, r = Math.random) {
     }
     if (p.job === 'mechanic') {
       let b = net.rides
-        .filter((b) => b.access && patrolCovers(p, ...b.access) && serviceDue(s, b))
+        .filter((b) => b.access && patrolCovers(p, ...b.egress) && serviceDue(s, b))
         .sort((a, b) => Number(!!b.broken) - Number(!!a.broken) || a.condition - b.condition)[0]
       if (b) {
         p.service = b.id
-        to = b.access
+        to = b.egress
       }
     }
     if (!to && p.patrol) {
@@ -867,7 +861,7 @@ function arrive(s, p, net) {
         }
     }
     let obj = net.byId[p.service]
-    if (obj?.access && key(...obj.access) === key(p.x, p.z)) {
+    if (obj?.access && key(...obj.egress) === key(p.x, p.z)) {
       if (obj.broken) notice(s, obj.name + ' has been repaired.')
       obj.broken = false
       obj.lastInspection = s.time
@@ -949,7 +943,7 @@ export function step(s, net, dt) {
     const c = p.route[0]
     const end = p.route.length === 1 && p.approach ? p.approach : c
     p.dir = Math.atan2(end[0] - p.x, end[1] - p.z)
-    const stride = dt * (p.job ? 1.13 : (0.74 + (p.seed % 16) * 0.028) * walkSpeed)
+    const stride = dt * (p.departing ? 1 : p.job ? 1.13 : (0.74 + (p.seed % 16) * 0.028) * walkSpeed)
     if (end === c) p.u += stride
     else {
       // Approach the outside edge of the tail, leaving room for whoever
@@ -979,6 +973,7 @@ export function step(s, net, dt) {
       p.u -= 1
       p.x = c[0]
       p.z = c[1]
+      p.departing = undefined
       p.route.shift()
       if (p.approach && !p.route.length) arrive(s, p, net)
       if (p.job === 'cleaner' && s.litter.length) {
@@ -1084,6 +1079,8 @@ export function checkBuild(s, net, type, x, z, rot, foot) {
     return obj || s.paths[k] ? null : 'Nothing to remove'
   }
   if (!available(s, type)) return 'Research this ride first'
+  if ((type === 'rocket' || type === 'junior') && gateChoices({ type, x, z, rot: rot || 0 }).length < 2)
+    return 'Leave space beside the station for both gates'
   if (s.mode !== 'free' && cost > s.cash) return 'Not enough cash'
   let h = height(s, x, z)
   for (let c of cells({ type, x, z, rot, foot })) {
@@ -1095,6 +1092,7 @@ export function checkBuild(s, net, type, x, z, rot, foot) {
       tunnel = deck && Math.max(deck.low, deck.low + deck.rise) <= l.h - 3
     if (net.below?.[i] && g.group === 'terrain') return 'Tunnel below'
     if (net.ports?.[i]) return 'Ride gate in the way'
+    if (type === 'queue' && c[0] >= 0 && c[0] <= 1 && c[1] >= 20) return 'Keep the entrance clear'
     if (Object.hasOwn(s.draft?.reserved || {}, i)) return 'Unfinished track in the way'
     if (g.group === 'paths' && obstacle?.clearance?.[i] - height(s, ...c) >= 1.37) obstacle = null
     if (
@@ -1131,6 +1129,13 @@ export function build(s, net, type, x, z, rot = 0, options = {}) {
   if (type === 'remove') {
     if (old && !options.pathOnly && (ride || !s.paths[k] || s.decks?.[k]?.low < ground(s, x, z).h)) {
       s.objects = s.objects.filter((o) => o !== old)
+      // Leave the player's paid queue tiles in place, but retire the
+      // entrance's own marker so another station cannot claim a ghost gate.
+      if (old.ports)
+        for (const st of [old, ...(old.stops || [])]) {
+          const gate = st.ports.in
+          if (gate && s.paths[key(...gate)] === 'queue') s.paths[key(...gate)] = 'path'
+        }
       cost = -Math.floor(old.spent * 0.45)
     } else {
       delete s.paths[k]

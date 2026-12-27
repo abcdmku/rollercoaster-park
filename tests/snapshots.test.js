@@ -2,7 +2,8 @@ import test from 'node:test'
 import { strict as assert } from 'node:assert'
 import { Coop } from '../src/coop.js'
 import { applyEdit, makeEdit } from '../src/edits.js'
-import { connect, newPark, person } from '../src/park.js'
+import { building, connect, newPark, person } from '../src/park.js'
+import { setGate } from '../src/build.js'
 import { decodePark } from '../src/save.js'
 import { transactVisit } from '../src/visit.js'
 
@@ -62,6 +63,9 @@ test('clock corrections keep ride bindings, both station queues and the path gra
   assert(Object.values(net.occupied).includes(ride))
   for (const [i, stop] of [ride, ...ride.stops].entries()) {
     assert.equal(net.ports[stop.access], ride)
+    const trail = net.trails.get(stop)
+    assert(trail.length >= 2)
+    for (const tile of trail) assert.equal(net.queueOwner[tile], ride)
     assert(net.approaches.has(stop))
     assert.equal(net.queuesBack.get(stop), s.passes[i])
     assert.equal(s.passes[i].id, host.passes[i].id)
@@ -74,6 +78,70 @@ test('clock corrections keep ride bindings, both station queues and the path gra
   assert.equal(empty.s.passes, undefined)
   assert.equal(empty.net.queuesBack.size, 0)
   assert.equal(ride.waiting, 0)
+})
+
+test('a gate move on unchanged paths invalidates the graph and changes the queue owner tiles', () => {
+  const park = newPark('free')
+  const ride = building(park, 'tea', 0, 8, 0, { ports: { in: [0, 11, 1], out: [1, 11, 1] } })
+  for (const k of ['-1,11', '0,11', '0,12']) park.paths[k] = 'queue'
+  const client = guest(park)
+  const first = client.initial.net
+  ride.ports.in = [-1, 11, 1]
+  const { net, correction } = client.update(park)
+  assert(!correction)
+  assert.notEqual(net.links, first.links)
+  assert.equal(first.ports['0,11'], first.byId[ride.id])
+  assert.equal(net.ports['0,11'], undefined)
+  assert.equal(net.queueOwner['0,11'], net.byId[ride.id])
+  assert.equal(net.ports['-1,11'], net.byId[ride.id])
+  assert.deepEqual(net.links, connect(park).links)
+})
+
+test('the host accepts construction in stages and refuses to open until a separate queue exists', () => {
+  let s = newPark('free')
+  const id = building(s, 'tea', 0, 8, 0, { open: false }).id
+  let net = connect(s)
+  function edit(change) {
+    const proposed = structuredClone(s)
+    const network = connect(proposed)
+    change(proposed, network, network.byId[id])
+    ;({ s, net } = applyEdit(s, makeEdit(s, proposed), net))
+  }
+  edit((s, n, b) => setGate(s, n, b, 'in', 0, 11))
+  edit((s, n, b) => setGate(s, n, b, 'out', 1, 11))
+  const open = (s, n, b) => Object.assign(b, { open: true, access: [0, 11], queueLength: 5 })
+  assert.throws(() => edit(open), /Park changed/)
+  assert(!net.byId[id].open)
+  edit((s) => (s.paths['0,12'] = 'queue'))
+  edit(open)
+  assert(net.byId[id].open)
+  assert.equal(net.byId[id].queueLength, 1)
+  assert.throws(() => edit((s) => (s.paths['1,11'] = 'queue')), /Park changed/)
+  assert.throws(
+    () =>
+      edit((s) => building(s, 'drop', -2, 12, 0, { open: false, ports: { in: [0, 12, 0], out: null } })),
+    /Park changed/,
+  )
+  edit((s) => (s.paths['0,12'] = 'path'))
+  assert.equal(net.byId[id].open, false)
+  assert.equal(net.byId[id].access, null)
+})
+
+test('old coaster gates outside the station load closed, while new edits cannot place them', () => {
+  const s = newPark('free')
+  const ride = building(s, 'junior', 0, 7, 0, { open: false })
+  const net = connect(s)
+  const proposed = structuredClone(s)
+  const old = proposed.objects.find((b) => b.id === ride.id)
+  old.ports = { in: [1, 11, 1], out: [0, 11, 1] }
+  proposed.paths['1,11'] = proposed.paths['1,12'] = 'queue'
+  assert.throws(() => applyEdit(s, makeEdit(s, proposed), net), /Park changed/)
+  old.open = true
+  const loaded = decodePark(JSON.stringify(proposed)).net.byId[ride.id]
+  assert.equal(loaded.open, false)
+  assert.equal(loaded.access, null)
+  building(proposed, 'oak', 1, 11)
+  assert.throws(() => decodePark(JSON.stringify(proposed)), /Invalid park file/)
 })
 
 test('changing tile attributes at the same map size invalidates cached routes', () => {

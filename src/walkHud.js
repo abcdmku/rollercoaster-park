@@ -1,7 +1,7 @@
 import { active, findRoute, money, key } from './park.js'
 import { counters, passFor, unavailable, pocket, atEntrance } from './visit.js'
 import { platform } from './operations.js'
-import { entrances, interaction, tileOf, nearestPath, walkStep, walkTo } from './walk.js'
+import { entrances, guideTarget, interaction, tileOf, walkStep, walkTo } from './walk.js'
 import { icon } from './icons.js'
 
 import { extent, mapBackground } from './guideMap.js'
@@ -135,7 +135,7 @@ export class WalkHUD {
             <canvas width="528" height="528" aria-label="Choose a path on the park map"></canvas>
             <div class="destinations"></div>
           </div>
-          <div class="guide-hint">Choose a path or entrance to walk there. Steer to take over.</div>
+          <div class="guide-hint"></div>
         </section>
       </div>`
     root.append(el)
@@ -299,7 +299,7 @@ export class WalkHUD {
           '% · ' +
           money(account.wallet) +
           ' left'
-        : 'Choose a path or entrance to walk there. Steer to take over.'
+        : 'Choose a ride to walk to the back of its queue.'
     if (people) {
       const guests = this.s.people
         .filter((g) => !g.job)
@@ -362,7 +362,7 @@ export class WalkHUD {
       const rect = this.bigMap.getBoundingClientRect()
       const x = ((e.clientX - rect.left) / rect.width - 0.5) * extent * 2
       const z = ((e.clientY - rect.top) / rect.height - 0.5) * extent * 2
-      const to = nearestPath(net, x, z)
+      const to = guideTarget(net, x, z)
       if (to) this.go(net, p, to)
     }
   }

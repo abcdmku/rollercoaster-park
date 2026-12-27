@@ -51,14 +51,14 @@ function retainBuildings(current, before, { s, net }) {
     // Decorative batches have no per-object animation or picking bindings.
     if (goods[b.type].group === 'scenery') continue
     s.objects[i] = net.byId[b.id] = replaceFields(live, b)
-    // Secondary stops are already shared by live.stops and both station maps.
-    for (const map of [net.approaches, net.queuesBack]) {
+    // Secondary stops are already shared by live.stops and the station maps.
+    for (const map of [net.trails, net.approaches, net.queuesBack]) {
       if (!map.has(b)) continue
       map.set(live, map.get(b))
       map.delete(b)
     }
   }
-  for (const index of [net.occupied, net.below, net.ports, net.rides, net.places]) {
+  for (const index of [net.occupied, net.below, net.ports, net.queueOwner, net.rides, net.places]) {
     for (const k of Object.keys(index)) index[k] = net.byId[index[k].id]
   }
   return unchanged

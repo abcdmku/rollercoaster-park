@@ -6,6 +6,10 @@ export const pocket = { wallet: 60, hunger: 45, thirst: 55, spent: 0, visits: 0 
 export const passFor = (s, owner) => s.passes?.find((p) => p.pass === owner)
 const passLimit = 8
 
+// Gate floors and fenced lines can share a wall with a shop. Only the
+// promenade on the customer's side of the rail is a service point.
+export const publicPath = (net, k) => !!net.links[k] && !net.ports[k] && !net.inLine[net.tileIndex[k]]
+
 export function counters(net) {
   return (net.counters ??= Object.values(net.byId)
     .filter((b) => Object.hasOwn(menu, b.type) && b.access)
@@ -130,7 +134,7 @@ export function serviceSites(s, net) {
     ]) {
       for (let d = -1; d <= 1; d++) {
         const at = [b.x + 2 * dx + dz * d, b.z + 2 * dz + dx * d]
-        if (net.links[key(...at)] && Math.abs(pathY(s, ...at) - height(s, b.x, b.z)) < 0.38)
+        if (publicPath(net, key(...at)) && Math.abs(pathY(s, ...at) - height(s, b.x, b.z)) < 0.38)
           spots.push({ ...spot, at, dir })
       }
     }

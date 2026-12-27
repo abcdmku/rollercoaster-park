@@ -1,4 +1,5 @@
 import { families } from './families.js'
+import { adjacent } from './access.js'
 import { stationHeight, trainLimit } from './blocks.js'
 import { setTrainCount } from './operations.js'
 import { vectors, design, stationTiles, report, validateDesign, belowMap } from './track.js'
@@ -7,6 +8,7 @@ import {
   connect,
   height,
   ground,
+  build,
   checkBuild,
   cells,
   near,
@@ -16,6 +18,8 @@ import {
   goods,
   inPark,
   notice,
+  pathLink,
+  pathY,
 } from './park.js'
 
 // Score overlapping construction sites from one small grid. Preserve the
@@ -184,6 +188,21 @@ export function complete(s, net) {
 export const stations = (b) => [b, ...(b.stops || [])]
 export const missingStation = (b) => stations(b).findIndex((st) => !st.ports?.in || !st.ports?.out)
 export function gateChoices(b, index = 0) {
+  // The two prebuilt coasters have their train shed on one short section of
+  // the perimeter. Rotate those four bays with the model, including the facing.
+  if (b.type === 'rocket' || b.type === 'junior') {
+    const dir = (5 - (b.rot || 0)) % 4
+    const [dx, dz] = vectors[dir]
+    const [start, offset] = b.type === 'rocket' ? [-6, 6] : [-3, 4]
+    return Array.from({ length: 4 }, (_, i) => [
+      b.x + dz * (start + i) + dx * offset,
+      b.z - dx * (start + i) + dz * offset,
+      dir,
+    ]).filter(([x, z]) => inPark(x, z))
+  }
+  return legacyGateChoices(b, index)
+}
+export function legacyGateChoices(b, index = 0) {
   const station = index ? b.stops[index - 1] : b.blueprint
   const tiles = station ? stationTiles(station) : cells(b),
     mask = new Set(cells(b).map((c) => key(...c)))
@@ -198,10 +217,18 @@ export function gateChoices(b, index = 0) {
   }
   return [...choices.values()]
 }
+const parkEntry = (x, z) => x >= 0 && x <= 1 && z >= 20
+function otherQueue(net, b, index, k) {
+  const owner = net.queueOwner?.[k]
+  return owner && (owner !== b || !net.trails.get(stations(b)[index])?.some((c) => key(...c) === k))
+}
 export function gateError(s, net, b, which, x, z, index = 0) {
   let k = key(x, z)
   if (!gateChoices(b, index).some((c) => c[0] === x && c[1] === z))
-    return b.blueprint ? 'Choose the side of the station' : 'Choose an edge of the ride'
+    return b.blueprint || b.type === 'rocket' || b.type === 'junior'
+      ? 'Choose the side of the station'
+      : 'Choose an edge of the ride'
+  if (parkEntry(x, z)) return 'Keep the park entrance clear'
   if (s.draft?.reserved?.[k] !== undefined) return 'Unfinished track in the way'
   if (
     (net.ports[k] && net.ports[k] !== b) ||
@@ -212,6 +239,8 @@ export function gateError(s, net, b, which, x, z, index = 0) {
     )
   )
     return 'Gate already here'
+  if (otherQueue(net, b, index, k)) return 'Queue belongs to another station'
+  if (which === 'out' && s.paths[k] === 'queue') return 'Exits need an ordinary footpath'
   if (
     net.occupied[k] &&
     (goods[net.occupied[k].type].group !== 'scenery' || goods[net.occupied[k].type].w > 1)
@@ -236,35 +265,152 @@ export function setGate(s, net, b, which, x, z, index = 0) {
   const k = key(x, z)
   const stop = stations(b)[index]
   stop.ports ??= { in: null, out: null }
+  const old = stop.ports[which]
+  if (old && which === 'in' && s.paths[key(...old)] === 'queue') s.paths[key(...old)] = 'path'
   stop.ports[which] = gateChoices(b, index).find((c) => c[0] === x && c[1] === z)
   b.open = false
   b.testing = false
   s.objects = s.objects.filter((o) => o !== net.occupied[k])
-  s.paths[k] ??= which === 'in' ? 'queue' : 'path'
+  s.paths[k] = which === 'in' ? 'queue' : s.paths[k] || 'path'
 }
-export function autoGates(s, net, b) {
-  let chosen = []
-  for (const [index, stop] of stations(b).entries())
-    for (let which of ['in', 'out']) {
-      if (stop.ports?.[which]) continue
-      const score = ([x, z]) => {
-        let k = key(x, z)
-        return (
-          (net.links[k] ? 100 : 0) +
-          (s.paths[k] ? 30 : 0) +
-          (which === 'in' && s.paths[k] === 'queue' ? 4 : 0) +
-          near(x, z).filter((c) => net.links[key(...c)]).length * 5 -
-          (net.occupied[k] ? 10 : 0)
-        )
-      }
-      let best = gateChoices(b, index)
-        .filter(([x, z]) => !gateError(s, net, b, which, x, z, index))
-        .sort((a, b) => score(b) - score(a))[0]
-      if (best) {
-        setGate(s, net, b, which, best[0], best[1], index)
-        chosen.push(which)
+// A spare square on a wide promenade is usable, but never cut off the path
+// beyond a station by replacing the only way through with a private walkway.
+function keepsPaths(net, publicPaths, taken) {
+  const removed = taken.filter((k) => publicPaths.has(k))
+  if (!removed.length) return true
+  const seen = new Set(['0,20'])
+  for (const k of seen) {
+    for (const c of net.links[k]) {
+      const next = key(...c)
+      if (publicPaths.has(next) && !removed.includes(next)) seen.add(next)
+    }
+  }
+  return seen.size === publicPaths.size - removed.length
+}
+
+// Follow a player's unclaimed strip of paint to its actual public end. A
+// curved queue may not touch any public tile near the proposed entrance.
+function queueTail(s, net, reserved, entry, first) {
+  const seen = new Set([key(...entry)])
+  const available = (k) =>
+    s.paths[k] === 'queue' && !net.ports[k] && !net.queueOwner[k] && !reserved.has(k) && !seen.has(k)
+  let prev = entry,
+    tail = first
+  while (seen.size < 39) {
+    seen.add(key(...tail))
+    const next = adjacent(s, tail, [tail[0] - prev[0], tail[1] - prev[1]], available)
+    if (!next) break
+    prev = tail
+    tail = next
+  }
+  return tail
+}
+
+// Consider both gates and the first painted queue square together so the
+// exit cannot take the only possible queue tile (or vice versa).
+function gatePlan(s, net, b, index, publicPaths, reserved) {
+  const stop = stations(b)[index]
+  const choices = gateChoices(b, index)
+  const options = (side) => {
+    const current = stop.ports?.[side]
+    if (current && !gateError(s, net, b, side, current[0], current[1], index)) return [current]
+    return choices.filter(
+      ([x, z]) => !reserved.has(key(x, z)) && !gateError(s, net, b, side, x, z, index),
+    )
+  }
+  const paths = ([x, z, dir]) =>
+    near(x, z)
+      .filter((c) => {
+        if (dir !== undefined && c[0] === x - vectors[dir][0] && c[1] === z - vectors[dir][1])
+          return false
+        return publicPaths.has(key(...c)) && pathLink(s, x, z, ...c)
+      })
+      .map((c) => key(...c))
+  const exits = options('out').map((out) => ({ out, links: paths(out) }))
+  const cost = (k) => (publicPaths.has(k) ? 10 : 0) + (net.occupied[k] ? 4 : 0)
+  const trail = net.trails.get(stop)
+  let best
+  for (const entry of options('in')) {
+    const [x, z, dir] = entry
+    const [dx, dz] = vectors[dir]
+    const tiles = near(x, z).filter(([a, c]) => {
+      const k = key(a, c)
+      if (parkEntry(a, c) || reserved.has(k) || net.ports[k]) return false
+      if (a === x - dx && c === z - dz) return false
+      if (s.paths[k] === 'queue') return !otherQueue(net, b, index, k) && pathLink(s, x, z, a, c)
+      return height(s, a, c) === pathY(s, x, z) && !checkBuild(s, net, 'queue', a, c, 0)
+    })
+    const painted = adjacent(
+      s,
+      entry,
+      vectors[dir],
+      (k) => s.paths[k] === 'queue' && tiles.some((c) => key(...c) === k),
+      true,
+    )
+    for (const queue of painted ? [painted] : [...tiles, null]) {
+      const q = queue && key(...queue)
+      const tail =
+        trail?.[1] && key(...trail[1]) === q
+          ? trail.at(-1)
+          : queue && queueTail(s, net, reserved, entry, queue)
+      const links = tail ? paths(tail) : []
+      const straight = queue && queue[0] === x + dx && queue[1] === z + dz
+      for (const { out, links: outLinks } of exits) {
+        const end = key(...out)
+        if (end === key(x, z) || end === q) continue
+        const taken = [key(x, z), end, q]
+        const reachable = (k) => !taken.includes(k)
+        const score =
+          (queue ? 200 : 0) +
+          (links.some(reachable) ? 100 : 0) +
+          (outLinks.some(reachable) ? 100 : 0) +
+          (painted ? 40 : 0) +
+          (straight ? 3 : 0) +
+          (dir === out[2] ? 2 : 0) +
+          (Math.hypot(out[0] - x, out[1] - z) >= 2 ? 1 : 0) -
+          cost(key(x, z)) -
+          cost(end) -
+          cost(q)
+        if (best && best.score >= score) continue
+        if (!keepsPaths(net, publicPaths, taken)) continue
+        best = {
+          in: entry,
+          out,
+          queue,
+          score,
+          taken,
+          mouth: links.find(reachable),
+          exit: outLinks.find(reachable),
+        }
       }
     }
+  }
+  return best
+}
+export function autoGates(s, net, b) {
+  const chosen = []
+  const publicPaths = new Set(net.tiles.slice(0, net.publicCount).map((c) => key(...c)))
+  const reserved = new Set()
+  // Leave each existing station's connection to the public path intact.
+  for (const k of publicPaths) if (net.links[k].some((c) => !publicPaths.has(key(...c)))) reserved.add(k)
+  for (const [index, stop] of stations(b).entries()) {
+    if (stop.connected) continue
+    const plan = gatePlan(s, net, b, index, publicPaths, reserved)
+    if (!plan) continue
+    for (const which of ['in', 'out']) {
+      if (stop.ports?.[which] === plan[which]) continue
+      const [x, z] = plan[which]
+      setGate(s, net, b, which, x, z, index)
+      chosen.push(which)
+    }
+    if (plan.queue && s.paths[key(...plan.queue)] !== 'queue') build(s, net, 'queue', ...plan.queue)
+    for (const k of plan.taken) {
+      reserved.add(k)
+      publicPaths.delete(k)
+    }
+    if (plan.mouth) reserved.add(plan.mouth)
+    if (plan.exit) reserved.add(plan.exit)
+  }
   return chosen
 }
 export function pathSection(s, net, type, cursor, dir, rise, dig = false) {

@@ -1,6 +1,7 @@
 import { findRoute, key, money } from './park.js'
-import { tileOf } from './walk.js'
+import { nearestPath, tileOf } from './walk.js'
 import { swatches } from './outing.js'
+import { publicPath } from './visit.js'
 
 export function memberRows(coop, { esc, button }) {
   const friends = coop.outing.friends
@@ -74,11 +75,12 @@ export function invitation(coop, { esc, button }) {
 // Pick a connected path near your friend so the cameras don't coincide.
 export function meet(p, net, f) {
   const target = tileOf(f.pose),
-    neighbors = net.links[key(...target)] || []
+    neighbors = (net.links[key(...target)] || []).filter((at) => publicPath(net, key(...at)))
   const [x, z] =
-    neighbors
-      .slice()
-      .sort(([x, z], [u, v]) => (u - x) * Math.sin(f.pose.yaw) - (v - z) * Math.cos(f.pose.yaw))[0] ||
+    neighbors.sort(
+      ([x, z], [u, v]) => (u - x) * Math.sin(f.pose.yaw) - (v - z) * Math.cos(f.pose.yaw),
+    )[0] ||
+    nearestPath(net, ...target, true) ||
     target
   p.x = x
   p.z = z

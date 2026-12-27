@@ -1,5 +1,6 @@
 import { Kit } from './kit.js'
 import { height, key, near, pathLink } from './park.js'
+import { stationDoor } from './site.js'
 
 // Tunnel lining follows the actual rail frame, including changes in grade.
 export function tunnel(group, frames) {
@@ -106,10 +107,14 @@ export function stationHall(group, b) {
     hall.box(0x33343c, q, 0.09, 0, n + 0.3, 0.18, 2.24)
     hall.box(0x625c55, q, 2.28, 0, n + 0.3, 0.22, 2.2)
     for (const side of [-1, 1]) {
-      hall.box(0x53586a, q, 1.11, side * 1.06, n + 0.2, 2.22, 0.16)
-      hall.box(0x2b4d5c, q, 0.51, side * 0.96, n + 0.1, 0.53, 0.09)
-      hall.box(0xe39135, q, 0.84, side * 0.95, n + 0.1, 0.087, 0.082)
       for (let j = 0; j < n; j++) {
+        if (stationDoor(st, i ? st.ports : b.ports, j, side)) {
+          hall.box(0x53586a, j, 1.891, side * 1.06, 1, 0.658, 0.16)
+          continue
+        }
+        hall.box(0x53586a, j, 1.11, side * 1.06, 1, 2.22, 0.16)
+        hall.box(0x2b4d5c, j, 0.51, side * 0.96, 1, 0.53, 0.09)
+        hall.box(0xe39135, j, 0.84, side * 0.95, 1, 0.087, 0.082)
         hall.box(0xf8dea5, j, 1.19, side * 0.963, 0.78, 0.49, 0.08)
         hall.box(0x295875, j, 1.19, side * 0.907, 0.58, 0.32, 0.048)
         hall.glow(0.49).box(0xffd887, j, 1.2, side * 0.875, 0.34, 0.045, 0.012)
@@ -129,7 +134,7 @@ export function stationHall(group, b) {
 
 // Line the buried portions of pedestrian paths. Openings use the very same
 // height/heading checks as guest navigation. The cutaway hides this shell.
-export function passage(k, s, x, z, deck, groundY) {
+export function passage(k, s, x, z, deck, groundY, access) {
   const bottom = Math.min(deck.low, deck.low + deck.rise) * 0.38
   const top = Math.max(deck.low, deck.low + deck.rise) * 0.38
   const covered = groundY - top >= 0.95
@@ -144,7 +149,7 @@ export function passage(k, s, x, z, deck, groundY) {
     }
   }
   for (const [a, b] of near(x, z)) {
-    if (pathLink(s, x, z, a, b)) continue
+    if (access?.inward === key(a, b) || pathLink(s, x, z, a, b)) continue
     const dx = a - x,
       dz = b - z
     k.at(x + 0.49 * dx, bottom, z + 0.49 * dz, Math.atan2(dx, dz))

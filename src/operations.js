@@ -1,5 +1,5 @@
 import { familyOf } from './families.js'
-import { advanceInLine, approach, leaveLine, poseInLine, queueTrail } from './queue.js'
+import { advanceInLine, approach, leaveLine, poseInLine } from './queue.js'
 
 const profiles = new WeakMap()
 export const onRails = (b) => ['custom', 'junior', 'rocket'].includes(b.type)
@@ -98,18 +98,16 @@ export const platform = (b, index) => (index ? b?.stops?.[index - 1] : b)
 const lineKey = (b, index) => (index ? b.id + '-' + index : b.id)
 export const queueTiles = (net, b, index) => net.lines.get(lineKey(b, index))
 export const queueEntry = (net, b, index) =>
-  queueTiles(net, b, index)?.at(-1) || platform(b, index)?.access
+  b.ports ? b.access && queueTiles(net, b, index)?.at(-1) : b.access
 export const queueApproach = (net, b, index) => net.approaches.get(platform(b, index))
 
-export function compileLines(s, net, goods) {
-  net.rides = s.objects.filter((b) => goods[b.type].thrill)
+export function compileLines(net) {
   net.lines = new Map()
   net.approaches = new Map()
   net.queuesBack = new Map()
   // The buffers live with the current layout. Refill them in attendance
   // order on each tick, including newly joined and cancelled player passes.
   net.dispatch = Object.create(null)
-  const claimed = new Set(net.rides.map((b) => b.access?.join(',')))
   for (let b of net.rides) {
     const queues = []
     net.dispatch[b.id] = { queues, aboard: [], boarding: [] }
@@ -118,15 +116,15 @@ export function compileLines(s, net, goods) {
     if ((b.dock || 0) > (b.stops?.length || 0)) b.dock = 0
     for (const [i, stop] of [b, ...(b.stops || [])].entries()) {
       queues.push([])
-      const line = queueTrail(s, net, stop, claimed)
+      const line = net.trails.get(stop)
       net.lines.set(lineKey(b, i), line)
-      if (line.length) {
+      if (b.access && line.length > 1) {
         const pose = { lineDistance: line.length - 1 + approach }
         poseInLine(pose, line, stop)
         net.approaches.set(stop, pose.line)
       }
       stop.lineCount = 0
-      stop.lineLimit = Math.max(3, line.length * 3)
+      stop.lineLimit = b.access ? line.length * 3 : 0
       b.queueLimit += stop.lineLimit
     }
     if (!b.testing && (!b.access || b.broken || !b.open)) {
@@ -135,8 +133,7 @@ export function compileLines(s, net, goods) {
   }
 }
 const queueOrder = (a, b) => a.joined - b.joined || a.position - b.position || a.id - b.id
-export function compileOperations(s, net, goods) {
-  if (!net.lines) compileLines(s, net, goods)
+export function compileOperations(s, net) {
   const waiting = []
   for (const p of patrons(s)) {
     const target = net.byId[p.target]
@@ -182,7 +179,8 @@ export function compileOperations(s, net, goods) {
 }
 export function joinQueue(s, p, b, net) {
   const stop = b.stops?.[p.board - 1] || b
-  if (!stop.access || stop.lineCount >= stop.lineLimit) return false
+  if (!b.open || !b.access || !stop.access || b.testing || b.broken || stop.lineCount >= stop.lineLimit)
+    return false
   const trail = net && queueTiles(net, b, p.board)
   stop.lineCount++
   p.queuing = true
@@ -209,6 +207,7 @@ export function unload(p, b) {
     }
   } else if (b?.egress) [p.x, p.z] = b.egress
   if (p.party) p.party = undefined
+  p.departing = undefined
   p.approach = undefined
   leaveLine(p)
   p.wait = 0
@@ -379,11 +378,19 @@ export function moveRides(s, net, dt, goods, admit, plan, notice) {
       }
       t.turn = 0
       t.running = false
+      // Release guests from the exit booth in single file. Players resume
+      // control immediately and the first walker leaves room for them.
+      let delay = aboard.some((p) => p.pass && (p.train || 0) === index) ? 0.45 : 0
       for (const p of aboard) {
         if (trains > 1 && (p.train || 0) !== index) continue
         if (p.party && net.remote) continue
         unload(p, platform(b, t.dock))
         plan(s, p, net)
+        if (!p.pass) {
+          p.wait = delay
+          p.departing = true
+          delay += 0.4
+        }
       }
     }
     if (b.testing && vehicles(b).every((t) => t.travel >= (b.laps || 1) - 1e-8)) {

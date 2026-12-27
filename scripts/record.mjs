@@ -22,11 +22,14 @@ const result = await build({
         if (!id.endsWith('/src/main.js')) return
         // Drive the live renderer and simulation from the same 60 Hz clock
         // even when recording takes longer than real time.
-        if (!src.includes('requestAnimationFrame(frame)') || !src.includes('new View(canvas, s)'))
+        if (
+          !src.includes('requestAnimationFrame(frame)') ||
+          !src.includes('new View(canvas, s, { net })')
+        )
           throw Error('Game entry point changed. Check the recording hooks.')
         return (
           src
-            .replace('new View(canvas, s)', 'new View(canvas, s, { supersample: true })')
+            .replace('new View(canvas, s, { net })', 'new View(canvas, s, { net, supersample: true })')
             .replaceAll('requestAnimationFrame(frame)', 'void 0') +
           '\n' +
           readFileSync('scripts/director.js', 'utf8')

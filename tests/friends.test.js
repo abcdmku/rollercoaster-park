@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { connect, newPark, goods, person, step } from '../src/park.js'
-import { joinQueue, seatsPerTrain } from '../src/operations.js'
+import { joinQueue, queueEntry, seatsPerTrain } from '../src/operations.js'
 import { dropPass, passFor, queueParty, rideParty, personalSave, transactVisit } from '../src/visit.js'
 import { decodePark } from '../src/save.js'
 import { Outing } from '../src/outing.js'
@@ -154,7 +154,7 @@ test('host checks invitation identity, progress to the gate, valid paths and sta
     },
   }
   const group = new Outing(room)
-  const [x, z] = b.access
+  const [x, z] = queueEntry(net, b, order.index)
   const pose = { x, z, yaw: 0 }
   group.receivePosition('host', pose)
   group.handle('host', { action: 'invite', ...order })

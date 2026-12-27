@@ -17,7 +17,7 @@ import { createScenario } from '../src/scenarios.js'
 import { decodePark } from '../src/save.js'
 import { design, validateDesign, defaultPiece } from '../src/track.js'
 import { template, families } from '../src/families.js'
-import { editTrack, complete, changeDraft } from '../src/build.js'
+import { autoGates, editTrack, complete, changeDraft } from '../src/build.js'
 import { capacity, queueEntry, resetRide, registerTrack, runTime } from '../src/operations.js'
 import {
   score,
@@ -207,6 +207,8 @@ test('marketing vouchers work once and a campaign cannot be double billed', () =
 test('maintenance patrols restrict service destinations and support interval inspections', () => {
   const s = newPark('free')
   let b = building(s, 'tea', 0, 8, 0, { inspect: 3 })
+  autoGates(s, connect(s), b)
+  b.open = true
   s.time = DAY * 4
   let p = person(s, 'mechanic')
   const n = connect(s)

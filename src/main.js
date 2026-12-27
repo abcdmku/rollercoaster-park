@@ -39,7 +39,7 @@ import {
   rideName,
 } from './families.js'
 import { count, vehicles, markers, trainLimit, stationHeight, headOffset } from './blocks.js'
-import { capacity, carCount, resetRide, setTrainCount } from './operations.js'
+import { capacity, carCount, queueEntry, resetRide, setTrainCount } from './operations.js'
 import {
   available,
   benefit,
@@ -212,7 +212,7 @@ function library() {
 await paintOpening()
 let s = newPark(document.body.dataset.start || 'pine'),
   net = connect(s),
-  view = new View(canvas, s)
+  view = new View(canvas, s, { net })
 const shadingKey = gameId + '-pixel-shading'
 const waterKey = gameId + '-reflections'
 const performanceKey = gameId + '-performance-mode'
@@ -343,7 +343,15 @@ const coop = new Coop({
       if (next && focused) next.focus()
     }
   },
-  visit: (id, request) => transactVisit(s, net, id, request),
+  visit: (id, request) => {
+    if (request?.kind === 'queue') {
+      const ride = net.byId[request.id]
+      const tail = ride && queueEntry(net, ride, request.index)
+      const p = id === 'solo' ? view.walk : coop.outing.poses.get(id)
+      if (!tail || !byGate(net, p, tail)) throw Error('Walk to the back of the queue first')
+    }
+    return transactVisit(s, net, id, request)
+  },
   dropPass: (id) => dropPass(s, net, id),
   endVisits: (id) => {
     for (const pass of [...(s.passes || [])]) if (pass.pass !== id) dropPass(s, net, pass.pass)
@@ -657,7 +665,7 @@ function show(id, b, upper = false) {
   }
   render()
 }
-function setTool(t) {
+function setTool(t, ride) {
   if (['terrain', 'scenery', 'shops', 'staff'].includes(t)) view.cut = false
   close()
   tool = t
@@ -670,6 +678,11 @@ function setTool(t) {
   }
   if (t === 'paths' || t === 'terrain') {
     item = t === 'paths' ? 'path' : 'raise'
+    if (ride) {
+      const queue = missingQueue(ride)
+      const disconnected = stations(ride).findIndex((st) => !st.connected)
+      focusPaths(ride, queue >= 0 ? queue : Math.max(0, disconnected))
+    }
     canvas.className = 'build'
     drawGrid(view, true)
   }
@@ -677,7 +690,7 @@ function setTool(t) {
     item = t
     canvas.className = 'build'
   }
-  show(t)
+  show(t, ride)
 }
 function setSpeed(n) {
   if (coop.guest) return message('The host controls park time')
@@ -696,7 +709,7 @@ function center(b) {
 function updateWorld(connected) {
   net = connected || connect(s)
   if (view.walk && !recoverWalk(view.walk, net)) view.walk = null
-  view.rebuild(s)
+  view.rebuild(s, net)
   drawGrid(view, gridLock || !!item || !!gateMode)
   clearGuide()
   sync()
@@ -789,7 +802,13 @@ function undo() {
   const site = restoredRide || [...current.values()].find((b) => goods[b.type].time)
   if (site) showCash(s, site, state.change, 'undo')
   updateWorld()
-  if (panel === 'building' || panel === 'guest' || gateMode) close()
+  if ((panel === 'paths' || gateMode) && selected) {
+    // Undoing gate work may replace the ride object or remove it altogether.
+    const ride = net.byId[selected.id]
+    if (!ride) close()
+    else if (gateMode || missingStation(ride) >= 0) return openGates(ride)
+    else selected = ride
+  } else if (panel === 'building' || panel === 'guest') close()
   if (panel) render()
   message('Construction undone')
 }
@@ -955,6 +974,7 @@ function useCounter(action) {
   const issue = unavailable(s, site, myPass() || pocket)
   if (issue && issue !== 'Queue full') return message(issue, true)
   if (myPass()?.target) return message('Finish your food or drink first')
+  if (coop.guest && !site.food) coop.outing.location(p, performance.now(), true)
   if (issue) p.standby = { ...request, name: site.name }
   else coop.visit(request)
   drag = null
@@ -970,9 +990,10 @@ function visitFrame(dt) {
   if (p.standby && !coop.visitPending) {
     const q = p.standby,
       ride = net.byId[q.id]
-    if (!ride || ride.price !== q.price || !active(ride) || !s.open) {
+    const tail = ride && queueEntry(net, ride, q.index)
+    if (!tail || !byGate(net, p, tail) || ride.price !== q.price || !active(ride) || !s.open) {
       p.standby = null
-      message('Ride or fare changed. Check the entrance again.')
+      message('Ride or fare changed. Check the back of the queue again.')
     } else if (unavailable(s, { ride, index: q.index }, pass || pocket) !== 'Queue full') {
       p.standby = null
       attempt(() => coop.visit(q))
@@ -1101,22 +1122,27 @@ function getGuestLabel(p) {
             ? 'Going to ' + esc(b.name)
             : 'Exploring'
 }
+const missingQueue = (b) => stations(b).findIndex((st) => !st.repairGate && !st.queueLength)
+function stationLabel(st) {
+  if (!st.ports?.in) return 'Needs entrance'
+  if (!st.ports.out) return 'Needs exit'
+  if (st.repairGate) return 'Move gate'
+  if (!st.queueLength) return 'Needs queue'
+  return 'Needs paths'
+}
 function buildingLabel(b) {
-  if (b.stops?.length && missingStation(b) >= 0)
-    return 'Station ' + (missingStation(b) + 1) + ' needs gates'
-  return b.broken
-    ? 'Broken down'
-    : b.testing
-      ? 'Testing'
-      : b.ports && !b.ports.in
-        ? 'Needs entrance'
-        : b.ports && !b.ports.out
-          ? 'Needs exit'
-          : !b.access
-            ? 'Needs paths'
-            : b.open
-              ? 'Open'
-              : 'Closed'
+  if (b.broken) return 'Broken down'
+  if (b.testing) return 'Testing'
+  if (!b.access) {
+    if (!b.ports) return 'Needs paths'
+    const all = stations(b)
+    const i = Math.max(
+      0,
+      all.findIndex((st) => !st.connected),
+    )
+    return (all.length > 1 ? 'Station ' + (i + 1) + ' · ' : '') + stationLabel(all[i])
+  }
+  return b.open ? 'Open' : 'Closed'
 }
 const field = (label, html) => '<fieldset><legend>' + label + '</legend>' + html + '</fieldset>'
 const toggle = (action, text, on = false, tip = '') => button(action, text, on ? 'on' : '', tip)
@@ -1300,6 +1326,61 @@ function hoverTile(type) {
         ' tiles' +
         (g.thrill ? ' · ' + g.seats + ' seats · Thrill ' + g.thrill + '/10' : ''))
 }
+function focusPaths(ride, index) {
+  gateIndex = index
+  const st = stations(ride)[index]
+  const gate = st.ports.in
+  item = gate && !st.queueLength ? 'queue' : 'path'
+  const deck = gate && s.decks?.[key(...gate)]
+  view.cut = !!deck && deck.low < ground(s, ...gate).h
+  dig = stepPath = view.cut
+  pathRise = 0
+  cursor = null
+  if (stepPath && item === 'queue') {
+    pathDir = gate[2]
+    cursor = { x: gate[0], z: gate[1], h: deck.low, count: 0 }
+  }
+  center(gate ? { x: gate[0], z: gate[1] } : st)
+  clearGuide()
+  sync()
+}
+function accessControls(ride) {
+  const all = stations(ride)
+  if (gateIndex >= all.length) gateIndex = 0
+  const st = all[gateIndex]
+  const gate = st.ports.in
+  if (!stepPath && item === 'queue' && gate && !st.queueLength) {
+    const choices = near(...gate).filter(
+      ([x, z]) => height(s, x, z) === pathY(s, ...gate) && !checkBuild(s, net, item, x, z, 0),
+    )
+    highlight(view, choices, true)
+  }
+  const length = st.queueLength || 0
+  const status = st.connected
+    ? ride.access
+      ? 'Queue and exit connected.'
+      : 'Connected. Select the next unfinished station.'
+    : st.stationError || stationLabel(st)
+  return field(
+    all.length === 1 ? 'Ride access' : 'Station ' + (gateIndex + 1) + ' of ' + all.length,
+    (all.length > 1
+      ? buttons(
+          all.map((stop, i) => [i, (stop.connected ? '✓ ' : '') + (i + 1)]),
+          gateIndex,
+          'pathsAt',
+        )
+      : '') +
+      row('Queue path', length + (length === 1 ? ' tile' : ' tiles')) +
+      inset(esc(status)) +
+      (length && !st.connected && item === 'queue' && st.ports.out
+        ? bar(button('regularpath', 'Switch to regular path', 'good'))
+        : '') +
+      bar(
+        button('gateset', 'Edit gates'),
+        button('operations', 'Ride controls', ride.access ? 'good' : ''),
+      ),
+  )
+}
 function pathControls() {
   let options = Object.values(goods).filter((g) => g.group === panel)
   let palette =
@@ -1324,6 +1405,11 @@ function pathControls() {
       )
     )
   }
+  if (selected) html = accessControls(selected) + html
+  if (item === 'queue')
+    html += hint(
+      'Lay at least one tile beside the green entrance. Connect the end of the queue and the red exit to regular paths.',
+    )
   html += buttons(
     [
       [false, 'Paint tiles'],
@@ -1649,15 +1735,21 @@ function gateControls(b) {
       )
   html += inset(
     'Click a highlighted tile ' +
-      (b.blueprint ? 'beside the station' : 'beside the ride') +
+      (b.blueprint || b.type === 'rocket' || b.type === 'junior'
+        ? 'beside the station'
+        : 'beside the ride') +
       ' for the ' +
       (gateMode === 'in' ? 'entrance.' : 'exit.'),
   )
-  return (
-    html +
-    bar(button('autogates', 'Choose gates for me')) +
-    bar(button('operations', 'Ride controls'), button('tool:paths', 'Footpaths'))
+  html += hint(
+    'Leave room for at least one Queue path tile beside the green entrance. The red exit needs a regular path.',
   )
+  if (all.some((st) => st.repairGate || !st.queueLength)) {
+    html += bar(button('autogates', 'Auto-place gates & queue'))
+    if (s.mode !== 'free')
+      html += hint(money(goods.queue.cost) + ' per new queue tile, up to one per station.')
+  }
+  return html + bar(button('operations', 'Ride controls'), button('ridepaths', 'Footpaths'))
 }
 function newRideControls(b) {
   let g = goods[b.type],
@@ -1702,20 +1794,26 @@ function newRideControls(b) {
                   (i + 1) +
                   ' · ' +
                   (stationHeight(b, i) < 0 ? -stationHeight(b, i) + ' m down · ' : '') +
-                  (st.connected ? (st.lineCount || 0) + ' waiting' : 'Needs access'),
+                  (st.connected ? (st.lineCount || 0) + ' waiting' : stationLabel(st)),
               ),
             ),
           )
           .join(''),
       )
     }
-    if (!b.access)
-      html += hint(
-        b.ports && missingStation(b) >= 0
-          ? 'Place both ride gates.'
-          : 'Connect both gates to the park with paths.',
+    if (!b.access) html += hint(esc(g.thrill ? b.accessError : 'Connect this shop to a footpath.'))
+    if (b.ports) {
+      const needsGates = stations(b).some((st) => st.repairGate)
+      const needsQueue = missingQueue(b) >= 0
+      html += bar(
+        button('gateset', needsGates ? 'Place gates' : 'Edit gates', needsGates ? 'good' : ''),
+        button(
+          'ridepaths',
+          needsQueue ? 'Build queue' : 'Footpaths',
+          !needsGates && !b.access ? 'good' : '',
+        ),
       )
-    if (b.ports) html += bar(button('gateset', 'Edit gates'), button('tool:paths', 'Footpaths'))
+    }
     if (b.blueprint)
       html += bar(button('edittrack', 'Edit track'), button('savelayout', 'Save track layout'))
     if (g.thrill)
@@ -1735,7 +1833,7 @@ function newRideControls(b) {
     html += row('Occupancy', visitors(s, b) + ' / ' + capacity(b, g))
     if (g.thrill)
       html +=
-        row('Queue', (b.waiting || 0) + ' / ' + (b.queueLimit || 3) + ' waiting') +
+        row('Queue', (b.waiting || 0) + ' / ' + (b.queueLimit || 0) + ' waiting') +
         row('Last wait', b.lastWait ? Math.round(b.lastWait) + ' s' : '—')
     html += bar(button('attractions', 'All attractions'), button('sell', 'Demolish', 'bad'))
   } else if (rideTab === 'blocks') html += panels.blockBoard(s, b)
@@ -1921,7 +2019,7 @@ function render(refresh = false) {
       inset('The full cost of ' + money(design(s.draft).cost) + ' will be returned.') +
       bar(button('resume', 'Keep building'), button('discard', 'Remove', 'bad'))
   } else if (['terrain', 'paths'].includes(panel)) {
-    title = panel === 'paths' ? 'Footpaths' : 'Land and water'
+    title = panel === 'paths' ? 'Footpaths' + (b ? ' · ' + b.name : '') : 'Land and water'
     html = pathControls()
   } else if (['rides', 'shops', 'scenery'].includes(panel)) {
     if (item === 'custom') {
@@ -1942,7 +2040,7 @@ function render(refresh = false) {
         '</div></div>' +
         hint(
           g.thrill
-            ? 'Click to build, then place the entrance and exit.'
+            ? 'Leave room for an entrance, an exit and at least one Queue path tile.'
             : g.time
               ? 'Build beside a connected path.'
               : 'Click a free tile to place.',
@@ -2120,7 +2218,8 @@ function render(refresh = false) {
           ),
         ),
       )
-    if (!net.places.length) html += hint('Open a ride or shop beside a connected path.')
+    if (!net.places.length)
+      html += hint('Connect a ride’s queue and exit to footpaths, or open a shop by a path.')
     html += bar(button('tool:rides', 'Build rides'), button('tool:shops', 'Build shops'))
   } else if (panel === 'building') {
     title = b.name
@@ -2255,7 +2354,7 @@ function loadState(data) {
   cameraMotion.cancel()
   view.home()
   view.cameraUpdate()
-  view.rebuild(s)
+  view.rebuild(s, net)
   close()
   setSpeed(1)
   message('Welcome to ' + s.name)
@@ -2434,7 +2533,7 @@ function act(command) {
   if (a === 'undo') return undo()
   if (a === 'rideTab') rideTab = v
   if (a === 'status') {
-    if (v === 'open' && !b.access) throw Error('Connect the entrance and exit with paths')
+    if (v === 'open' && !b.access) throw Error(b.accessError || 'Connect the queue and exit to paths')
     if (v !== 'closed' && b.broken) throw Error('This ride needs a mechanic')
     resetRide(b, v === 'test')
     b.open = v === 'open'
@@ -2487,7 +2586,7 @@ function act(command) {
   }
   if (a === 'fee') s.fee = clamp(s.fee + +v, 0, 25)
   if (a === 'price') b.price = clamp(b.price + +v, 0, 50)
-  if (a === 'toggle') {
+  if (a === 'toggle' && !goods[b.type].thrill) {
     b.open = !b.open
     net = connect(s)
   }
@@ -2699,6 +2798,7 @@ function place(type, x, z, options = {}) {
   let cost = build(s, net, type, x, z, rotation, options)
   costChange()
   updateWorld()
+  if (panel === 'paths' && selected && !stepPath) render()
   sound.play(buildSound(type))
   if (goods[type]?.time) {
     let b = s.objects.at(-1)
@@ -2846,6 +2946,7 @@ function tap(e, start) {
       for (let c of good) build(s, net, item, ...c, rotation)
       costChange()
       updateWorld()
+      if (panel === 'paths' && selected) render()
       sound.play(buildSound(item))
       message(
         good.length + ' tiles built' + (tiles.length !== good.length ? ' · Blocked tiles skipped' : ''),
@@ -3294,21 +3395,22 @@ function showGates(tile) {
   let c = tile && slots.find(([x, z]) => x === tile[0] && z === tile[1])
   if (c) {
     const top = pathY(s, ...c),
-      h = stationHeight(b, gateIndex)
-    booth(k, c[0], top, c[1], c[2], gateMode === 'in')
-    if (h < 0 && top - b.blueprint.base - h > 1)
-      lift(k, c[0], c[1], c[2], top, b.blueprint.base + h, gateMode === 'in')
+      h = stationHeight(b, gateIndex),
+      direct = h < 0 && top - (b.blueprint.base + h) <= 1
+    booth(k, c[0], top, c[1], c[2], gateMode === 'in', direct)
+    if (h < 0 && !direct) lift(k, c[0], c[1], c[2], top, b.blueprint.base + h, gateMode === 'in')
   }
   highlight(view, slots, true, k)
 }
 function openGates(b) {
+  const missing = stations(b).findIndex((st) => st.repairGate)
+  const index = missing >= 0 ? missing : panel === 'paths' ? gateIndex : 0
   close()
   tool = 'rides'
-  view.cut = false
-  gateIndex = Math.max(0, missingStation(b))
+  gateIndex = index
   view.cut = stationHeight(b, gateIndex) < 0
   const st = stations(b)[gateIndex]
-  gateMode = st.ports?.in && !st.ports.out ? 'out' : 'in'
+  gateMode = st.repairGate || 'in'
   if (b.stops?.length) center(st)
   canvas.className = 'build'
   drawGrid(view, true)
@@ -3318,7 +3420,7 @@ function openGates(b) {
 function finishGates(b) {
   close()
   show('building', b, true)
-  if (!b.access) message('Connect the gates to the park with footpaths')
+  if (!b.access) message(b.accessError || 'Connect the queue and exit to paths')
 }
 function putGate(x, z) {
   let b = selected,
@@ -3337,8 +3439,9 @@ function putGate(x, z) {
   gateMode = st.ports.in ? 'out' : 'in'
   updateWorld()
   sound.play('hammer')
-  if (missingStation(b) < 0) finishGates(b)
-  else render()
+  if (missingStation(b) >= 0) render()
+  else if (!b.access) setTool('paths', b)
+  else finishGates(b)
 }
 function centerEnd() {
   if (!s.draft) return
@@ -3363,7 +3466,7 @@ function constructionAction(a, v, b) {
     sync()
     if (a === 'gstation') {
       gateIndex = +v
-      gateMode = stop.ports.in && !stop.ports.out ? 'out' : 'in'
+      gateMode = stop.repairGate || 'in'
       render()
     }
     center(stop)
@@ -3517,13 +3620,23 @@ function constructionAction(a, v, b) {
     finishGates(b)
     return true
   }
+  if (a === 'ridepaths') {
+    setTool('paths', b)
+    return true
+  }
+  if (a === 'regularpath') return constructionAction('pick', 'path', b)
+  if (a === 'pathsAt') {
+    focusPaths(b, +v)
+    render()
+    return true
+  }
   if (a === 'gateset') {
     openGates(b)
     return true
   }
   if (a === 'autogates') {
     snapshot()
-    let added = autoGates(s, net, b)
+    autoGates(s, net, b)
     costChange()
     updateWorld()
     if (missingStation(b) < 0) finishGates(b)

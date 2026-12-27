@@ -5,6 +5,8 @@ import {
   isPath,
   inPark,
   cells,
+  height,
+  ground,
   connect,
   key,
   LIMIT,
@@ -12,7 +14,7 @@ import {
 } from './park.js'
 import { design, report, validateDesign, belowMap, stationIssue } from './track.js'
 import { trainLimit, count, vehicles, validSeparation, stationHeight } from './blocks.js'
-import { gateChoices } from './build.js'
+import { legacyGateChoices } from './build.js'
 import { newLab, projects, campaigns, objectives } from './management.js'
 import { trackPlan } from './coaster.js'
 import { parkName } from './identity.js'
@@ -124,7 +126,7 @@ export function decodePark(raw, previous) {
   )
   // A room revision is only a hint. Match each path and elevation while
   // validating it, without serializing both maps again on every correction.
-  valid(s.paths?.['0,20'])
+  valid(s.paths?.['0,20'] && s.paths['0,20'] !== 'queue')
   const paths = Object.keys(s.paths),
     land = Object.keys(s.land),
     decks = Object.keys(s.decks || {})
@@ -180,7 +182,7 @@ export function decodePark(raw, previous) {
   let ids = new Set(),
     occupied = new Set(),
     underground = new Set(),
-    portKeys = new Set()
+    portKeys = new Map()
   for (let o of [...s.objects, ...s.people]) {
     valid(id(o.id) && o.id < s.next && !ids.has(o.id) && text(o.name) && validTile(o.x, o.z))
     ids.add(o.id)
@@ -200,18 +202,7 @@ export function decodePark(raw, previous) {
     valid(
       [0, 1, 2, 3].includes(b.rot) && (b.progress === undefined || (b.progress >= 0 && b.progress < 1)),
     )
-    if (b.ports) {
-      valid(goods[b.type].thrill && typeof b.ports === 'object')
-      for (let c of [b.ports.in, b.ports.out])
-        valid(
-          c === null ||
-            (Array.isArray(c) &&
-              c.length === 3 &&
-              coords(c.slice(0, 2)) &&
-              [0, 1, 2, 3].includes(c[2]) &&
-              s.paths[key(...c)]),
-        )
-    }
+    if (b.ports != null) valid(goods[b.type].thrill && typeof b.ports === 'object')
     validateOperations(b)
     valid(b.testing === undefined || typeof b.testing === 'boolean')
     if (b.blueprint) {
@@ -276,24 +267,28 @@ export function decodePark(raw, previous) {
     }
     if (b.ports)
       for (const [i, st] of [b, ...(b.stops || [])].entries()) {
-        valid(st.ports && typeof st.ports === 'object')
+        valid(st.ports && typeof st.ports === 'object' && !Array.isArray(st.ports))
+        if (st.ports.in === null && st.ports.out === null) continue
+        // Older prebuilt coasters allowed gates on any outside edge. Load
+        // those parks, then let connect mark misplaced gates for repair.
+        const slots = legacyGateChoices(b, i)
+        const h = stationHeight(b, i)
         for (const c of [st.ports.in, st.ports.out]) {
           if (c === null) continue
           valid(
             Array.isArray(c) &&
               c.length === 3 &&
-              coords(c.slice(0, 2)) &&
-              [0, 1, 2, 3].includes(c[2]) &&
-              s.paths[key(...c)],
+              slots.some(([x, z, dir]) => c[0] === x && c[1] === z && c[2] === dir),
           )
-          valid(gateChoices(b, i).some((slot) => slot.join(',') === c.join(',')))
-          if (stationHeight(b, i) < 0) {
-            const d = s.decks?.[key(...c)]
-            if (d)
-              valid(!d.rise && Math.abs(d.low * 0.38 - b.blueprint.base - stationHeight(b, i)) <= 0.2)
-          }
-          valid(!portKeys.has(key(...c)))
-          portKeys.add(key(...c))
+          const k = key(...c),
+            deck = s.decks?.[k]
+          valid(s.paths[k] && !portKeys.has(k))
+          if (h < 0) {
+            const platform = b.blueprint.base + h
+            if (deck) valid(!deck.rise && Math.abs(deck.low * 0.38 - platform) <= 0.2)
+            else valid(ground(s, ...c).kind !== 'water' && height(s, ...c) >= platform + 2.2)
+          } else valid(!deck && height(s, ...c) === height(s, b.x, b.z))
+          portKeys.set(k, h < 0)
         }
       }
     if (!b.blueprint) {
@@ -306,6 +301,8 @@ export function decodePark(raw, previous) {
       set.add(key(...c))
     }
   }
+  // A gate can precede the obstructing building or tunnel in the save.
+  for (const [k, shaft] of portKeys) valid(!occupied.has(k) && !(shaft && underground.has(k)))
   const rides = new Map(s.objects.map((b) => [b.id, b]))
   const linePoint = (at) =>
     Array.isArray(at) && at.length === 2 && at.every((n) => num(n) && Math.abs(n) < LIMIT + 1)
@@ -348,6 +345,7 @@ export function decodePark(raw, previous) {
   }
   for (const [i, p] of s.people.entries()) {
     valid(p.pass === undefined && p.party === undefined)
+    valid(p.departing === undefined || typeof p.departing === 'boolean')
     validateLine(p)
     if (!p.seated || !rides.has(p.target)) delete p.train
     if (p.train !== undefined)

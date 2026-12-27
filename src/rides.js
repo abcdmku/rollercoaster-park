@@ -9,7 +9,6 @@ import {
   red,
   teal,
   shade,
-  fence,
   pennant,
   polar,
   palette,
@@ -18,7 +17,7 @@ import {
 import { goods, height, pathY, PI, TAU } from './park.js'
 import { booth, lift } from './site.js'
 import { stationHeight } from './blocks.js'
-import { boardwalk, sunWheel, deck, rigging } from './midway.js'
+import { boardwalk, sunWheel, deck, rigging, deckBays, deckRail } from './midway.js'
 import { portrait } from './people.js'
 import { gameName } from './identity.js'
 import { fairground, turned, carnivalRoof } from './fairground.js'
@@ -37,11 +36,12 @@ function wheel(b, k, group, anims) {
   group.add(stand)
   k.box(0xaba599, 0, 0.085, 0, 7.37, 0.17, 3.63)
   k.box(0xffe7c1, 0, 0.18, 0, 7.2, 0.07, 3.48)
+  const bays = deckBays(k, b, 3.56, 1.676, 0.22)
   for (let s of [-1, 1]) {
-    fence(k, V(3.56 * s, 0.2, -1.67), V(3.56 * s, 0.2, 1.67), white)
+    deckRail(k, bays, V(3.56 * s, 0.2, -1.67), V(3.56 * s, 0.2, 1.67), white)
     pennant(k, s * 3.47, 0.25, 1.58, red, 1.22)
   }
-  boardwalk(k, c)
+  boardwalk(k, c, bays)
   let support = new Kit()
   for (let s of [-1, 1]) {
     // Splay the front legs further out to clear the cabin on the low pass.
@@ -257,7 +257,7 @@ function carousel(b, k, group, anims) {
     horses = new Kit()
   k.cyl(0x92332a, 0, 0.135, 0, 3.13, 0.27, 3.13, 32)
   k.cyl(gold, 0, 0.286, 0, 3.17, 0.091, 3.17, 32)
-  deck(k, 3.11, c, 'carousel')
+  deck(k, 3.11, b)
   k.cyl(c, 0, 1.51, 0, 0.75, 2.34, 0.75, 12)
   k.cyl(gold, 0, 1.43, 0, 0.79, 1.58, 0.79, 12)
   for (let i = 0; i < 12; i++) {
@@ -348,8 +348,7 @@ function smallRide(b, k, group, anims) {
     spin = new Kit(),
     type = b.type,
     r = type === 'drop' ? 1.43 : type === 'tea' ? 2.39 : 3.34
-  k.cyl(0x807169, 0, 0.092, 0, r, 0.184, r, 24)
-  deck(k, r, c, type)
+  deck(k, r, b)
   if (type === 'ship') {
     rigging(spin, c)
     for (let z of [-1.13, 1.13]) {
@@ -1177,13 +1176,15 @@ export function attractions(s, scene, anims, trains, retained) {
               z = gate[1] - b.z,
               h = stationHeight(b, i)
             const y = h < 0 ? pathY(s, ...gate) - group.position.y : 0
-            booth(gates, x, y, z, gate[2], which === 'in')
+            booth(gates, x, y, z, gate[2], which === 'in', h < 0 && y - h <= 1)
             if (h < 0 && y - h > 1) lift(gates, x, z, gate[2], y, h, which === 'in')
           }
         }
-      let m = structure(gates)
-      m.rotation.y = -group.rotation.y
-      group.add(m)
+      if (gates.vertices) {
+        let m = structure(gates)
+        m.rotation.y = -group.rotation.y
+        group.add(m)
+      }
     }
     const animate = motions.length
       ? (time, dt) => {

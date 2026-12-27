@@ -38,13 +38,15 @@ test('visitors approach every starter station from the midway without cutting th
   }
 })
 
-test('a queue can still be crossed if it is the only connection to a path', () => {
-  const { s, net } = setup()
+test('an exit isolated from public footpaths closes the ride and never cuts through its queue', () => {
+  const { s, net, ride } = setup()
   const exit = [1, 11]
   assert(findRoute(net, [0, 20], exit).every((c) => s.paths[key(...c)] !== 'queue'))
   delete s.paths['1,12']
-  const route = findRoute(connect(s), [0, 20], exit)
-  assert.deepEqual(route.slice(-4), [[0, 13], [0, 12], [0, 11], exit])
+  const next = connect(s)
+  assert.equal(findRoute(next, [0, 20], exit), null)
+  assert.equal(ride.open, false)
+  assert.match(ride.accessError, /exit/i)
 })
 
 test('even an empty ride requires walking to the tail, down the line and through the gate', () => {

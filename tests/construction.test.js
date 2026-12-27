@@ -92,9 +92,13 @@ test('slope transitions, launch, loop, return track and two ports survive reload
   assert.throws(() => setGate(s, n, coaster, 'out', 0, 11), /already/)
   setGate(s, n, coaster, 'out', 1, 11)
   coaster.open = true
+  assert.equal(connect(s).places.length, 0)
+  assert.match(coaster.accessError, /Queue path/)
+  build(s, connect(s), 'queue', 0, 12)
+  coaster.open = true
   n = connect(s)
   assert.ok(active(coaster))
-  let p = person(s, '', [0, 11])
+  let p = person(s, '', [0, 12])
   p.target = coaster.id
   step(s, n, 0.1)
   assert(p.queuing && !p.seated)

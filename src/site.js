@@ -4,18 +4,26 @@ import { families } from './families.js'
 import { vectors, design } from './track.js'
 import { trainShed } from './railArt.js'
 
-export function platform(k, b, c, x = 0, z = 0, y = 0) {
+export function stationDoor(b, ports, t, side) {
+  const [dx, dz] = vectors[b.dir]
+  const x = b.x + t * dx - side * dz,
+    z = b.z + t * dz + side * dx
+  return [ports?.in, ports?.out].some((gate) => gate && gate[0] === x && gate[1] === z)
+}
+export function platform(k, b, c, x = 0, z = 0, y = 0, ports = b.ports) {
   const n = b.size,
     q = (n - 1) / 2
   k.at(x, y, z, (-b.dir * PI) / 2)
   k.box(0x764b3e, q, 0.243, 0, n, 0.486, 1.22)
   k.box(0xdfaf73, q, 0.492, 0, n, 0.09, 1.24)
-  for (let t = 0; t < n; t++) {
+  // Put the shed columns between boarding bays, clear of gate centres.
+  for (let t = 0; t <= n; t++) {
+    const post = t === n ? n - 0.53 : t - 0.47
     for (let offset of [-1, 1]) {
-      k.box(0xffde71, t, 0.548, 0.4 * offset, 0.85, 0.027, 0.07)
-      k.box(white, t, 1.052, offset * 0.58, 0.091, 1.17, 0.091)
-      k.box(teal, t, 0.692, offset * 0.58, 0.135, 0.32, 0.135)
-      k.box(gold, t, 1.565, offset * 0.58, 0.139, 0.129, 0.139)
+      if (t < n) k.box(0xffde71, t, 0.548, 0.4 * offset, 0.85, 0.027, 0.07)
+      k.box(white, post, 1.052, offset * 0.58, 0.091, 1.17, 0.091)
+      k.box(teal, post, 0.692, offset * 0.58, 0.135, 0.32, 0.135)
+      k.box(gold, post, 1.565, offset * 0.58, 0.139, 0.129, 0.139)
     }
   }
   if (b.depth || b.h < 0) {
@@ -26,6 +34,7 @@ export function platform(k, b, c, x = 0, z = 0, y = 0) {
       k.box(0x6096a3, q, 1.889, 0.48 * side, n, 0.104, 0.68, 0, 0.58 * side)
       k.glow(0.78).box(0xffedac, q, 1.785, 0.51 * side, n - 0.06, 0.072, 0.095)
       for (let t = 0; t < n; t++) {
+        if (stationDoor(b, ports, t, side)) continue
         k.box(0x2d667d, t, 0.671, 0.61 * side, 0.79, 0.22, 0.14)
         k.glow(0.38).box(0xffe18d, t, 0.81, 0.61 * side, 0.72, 0.045, 0.156)
         k.box(0x235369, t - 0.48, 1.964, 0.45 * side, 0.067, 0.125, 0.69, 0, 0.58 * side)
@@ -41,25 +50,90 @@ export function platform(k, b, c, x = 0, z = 0, y = 0) {
   pennant(k, n - 1, 2.03, 0, c)
   k.at()
 }
-export function booth(k, x, y, z, dir, entry) {
+// Queue ownership is directional. Adjacent stretches of a switchback and
+// neighbouring exits can share an edge without sharing an opening.
+export function queueEdges(net) {
+  const result = new Map()
+  function add([x, z, dir], before, after, mouth, exit = false) {
+    const open = new Set()
+    if (before) open.add(key(...before))
+    if (after) open.add(key(...after))
+    let inward
+    if (dir != null) {
+      const [dx, dz] = vectors[dir]
+      inward = key(x - dx, z - dz)
+      open.add(inward)
+    }
+    result.set(key(x, z), { open, inward, exit, mouth })
+  }
+  for (const [stop, line] of net?.trails || []) {
+    const { in: entry, out: exit } = stop.ports
+    for (let i = 0; i < line.length; i++) {
+      const mouth = i === line.length - 1 ? stop.queueMouth : undefined
+      add(i ? line[i] : entry, line[i - 1], line[i + 1] || mouth, mouth)
+    }
+    if (exit) add(exit, null, net.links[key(...exit)]?.[0], null, true)
+  }
+  return result
+}
+
+// One batch with the surrounding scenery, including the striped start posts
+// and a painted chevron. On ramps both rails follow the grade of the paving.
+export function queueRails(k, x, y, z, access, deck) {
+  const paint = access.exit ? 0xab4936 : 0x215e9b
+  const [dx, dz] = deck ? vectors[deck.dir] : [0, 0]
+  const point = (u, v, h) => V(x + u, y + h + (dx * u + dz * v) * (deck?.rise || 0) * 0.38, z + v)
+  for (const [a, b] of vectors) {
+    if (access.open.has(key(x + a, z + b))) continue
+    const side = (t, h) => point(a * 0.451 + b * t, b * 0.451 - a * t, h)
+    const post = side(0, 0.195)
+    k.box(paint, post.x, post.y, post.z, 0.077, 0.415, 0.077)
+    k.beam(paint, side(-0.473, 0.139), side(0.473, 0.139), 0.054)
+    k.beam(white, side(-0.473, 0.347), side(0.473, 0.347), 0.051)
+  }
+  if (!access.mouth) return
+  const a = access.mouth[0] - x,
+    b = access.mouth[1] - z
+  const at = (u, v) => point(a * u + b * v, b * u - a * v, 0.017)
+  for (const sign of [-1, 1]) {
+    const post = at(0.399, sign * 0.376)
+    k.box(paint, post.x, post.y + 0.21, post.z, 0.115, 0.51, 0.115)
+    k.box(white, post.x, post.y + 0.311, post.z, 0.121, 0.069, 0.121)
+    k.glow(0.54).box(gold, post.x, post.y + 0.495, post.z, 0.133, 0.079, 0.133)
+  }
+  k.face(paint, at(-0.199, 0), at(0.037, -0.242), at(0.199, -0.242), at(-0.037, 0))
+  k.face(paint, at(-0.199, 0), at(-0.037, 0), at(0.199, 0.242), at(0.037, 0.242))
+}
+
+export function booth(k, x, y, z, dir, entry, underground = false) {
   k.at(x, y, z, (-dir * PI) / 2)
-  const c = entry ? 0x167a50 : 0xb53521
+  const c = entry ? 0x008653 : 0xc03925
   for (let j of [-1, 1]) {
+    if (underground) {
+      k.box(c, -0.34, 0.428, 0.394 * j, 0.146, 0.809, 0.11)
+      k.glow().box(white, -0.34, 0.48, 0.394 * j, 0.16, 0.081, 0.13)
+      continue
+    }
     // Cantilever the gate over the path, with supports along the ride edge.
     k.box(white, -0.39, 0.638, 0.401 * j, 0.133, 1.123, 0.11)
     k.box(wood, -0.39, 0.301, 0.401 * j, 0.175, 0.478, 0.158)
     k.box(c, -0.39, 0.499, 0.401 * j, 0.205, 0.088, 0.182)
     k.beam(white, V(-0.39, 0.84, 0.401 * j), V(-0.07, 1.11, 0.401 * j), 0.071)
-    k.box(c, 0, 1.21, 0.23 * j, 0.956, 0.1, 0.608, 0, j * 0.44)
-    k.box(white, 0, 1.126, 0.472 * j, 0.983, 0.083, 0.082)
-    k.box(0x332928, 0.371 * j, 0.976, 0, 0.08, 0.23, 0.817)
-    k.glow().box(entry ? 0x55ff5a : 0xff5842, 0.421 * j, 0.976, 0, 0.028, 0.06, 0.41)
-    if (entry)
-      for (let m of [-1, 1])
-        k.glow().box(0x55ff5a, 0.422 * j, 0.976 + 0.052 * m, 0.107 * j, 0.03, 0.063, 0.067)
+    k.box(c, 0, 1.21, 0.219 * j, 0.956, 0.1, 0.552, 0, j * 0.44)
+    k.box(white, 0, 1.126, 0.452 * j, 0.983, 0.083, 0.082)
+    k.box(entry ? 0x084034 : 0x991f19, 0.371 * j, 0.976, 0, 0.08, 0.258, 0.817)
+    if (entry) {
+      for (const m of [-1, 1])
+        k.glow().beam(0x73ff7e, V(0.427 * j, 0.903, 0), V(0.427 * j, 1.048, 0.154 * m), 0.052)
+    } else k.glow().box(0xfff5d6, 0.421 * j, 0.976, 0, 0.028, 0.066, 0.41)
   }
-  k.box(gold, 0, 1.353, 0, 0.978, 0.085, 0.067)
-  if (entry) pennant(k, -0.27, 1.341, 0, red, 0.5)
+  if (underground) {
+    k.box(c, -0.34, 0.795, 0, 0.152, 0.136, 0.88)
+    k.glow().box(white, -0.253, 0.793, 0, 0.028, 0.045, 0.372)
+  } else {
+    k.box(gold, 0, 1.353, 0, 0.978, 0.085, 0.067)
+    if (entry) pennant(k, -0.27, 1.341, 0, gold, 0.5)
+  }
   k.at()
 }
 export function lift(k, x, z, dir, top, base, entry) {
@@ -272,7 +346,7 @@ export function highlight(view, tiles, ok, model) {
   }
   view.dirty = true
 }
-export function trestle(k, x, z, deck, color, groundY, s) {
+export function trestle(k, x, z, deck, color, groundY, s, access) {
   let { dir, low, rise } = deck
   let y = (low + rise * 0.5) * 0.38 + 0.067,
     angle = Math.atan(0.38 * rise)
@@ -283,12 +357,16 @@ export function trestle(k, x, z, deck, color, groundY, s) {
     k.box(shade(color, 0.67), i * 0.2, i * 0.076 * rise + 0.03, 0, 0.016, 0.012, 0.971)
   for (let j of [-1, 1]) {
     const [dx, dz] = vectors[dir]
-    if (s && pathLink(s, x, z, x - dz * j, z + dx * j)) continue
-    for (let h of [0.19, 0.39])
-      k.beam(white, V(-0.5, h - 0.19 * rise, 0.47 * j), V(0.5, h + 0.19 * rise, 0.47 * j), 0.048)
+    const a = x - dz * j,
+      b = z + dx * j
+    if (access ? access.open.has(key(a, b)) : s && pathLink(s, x, z, a, b)) continue
+    if (!access)
+      for (let h of [0.19, 0.39])
+        k.beam(white, V(-0.5, h - 0.19 * rise, 0.47 * j), V(0.5, h + 0.19 * rise, 0.47 * j), 0.048)
     let top = rise * 0.16
-    k.beam(steel, V(0.42, groundY - y, 0.43 * j), V(0.42, top + 0.405, 0.43 * j), 0.077)
+    k.beam(steel, V(0.42, groundY - y, 0.43 * j), V(0.42, top + (access ? 0 : 0.405), 0.43 * j), 0.077)
     k.beam(wood, V(-0.42, -top, 0.43 * j), V(0.42, groundY - y, 0.43 * j), 0.072)
   }
   k.at()
+  if (access) queueRails(k, x, y + 0.03, z, access, deck)
 }

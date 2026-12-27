@@ -1,6 +1,8 @@
 // Only fields changed by a builder travel upstream. Preserve concurrent movement,
 // visitor arrivals, operating income and dispatches on the host's simulation.
 import { decodePark } from './save.js'
+import { gateError, stations } from './build.js'
+import { goods, key } from './park.js'
 
 const fields = [
   'name',
@@ -59,6 +61,39 @@ export function makeEdit(before, after) {
     entry: equal(before.log, after.log) ? null : after.log[0],
   }
 }
+
+// Loading an old park can leave obsolete gates awaiting repair. Live builders
+// must use today's placement rules, even if their local simulation is stale.
+function checkRideEdits(park, before, next, saved) {
+  const layoutChanged = next.paths !== park.paths || next.land !== park.land || next.decks !== park.decks
+  for (const proposed of next.objects) {
+    if (!goods[proposed.type].thrill) continue
+    const old = before ? before.byId[proposed.id] : park.objects.find((b) => b.id === proposed.id)
+    if (old === proposed && !layoutChanged) continue
+    const b = saved.net.byId[proposed.id]
+    // Losing a path closes the ride normally. Only reject an explicit attempt
+    // to open a ride that the host's reconstructed network cannot serve.
+    if (proposed.open && !old?.open && !b.access) conflict()
+    for (const [i, stop] of stations(b).entries()) {
+      const was = i ? old?.stops?.[i - 1] : old
+      for (const side of ['in', 'out']) {
+        const gate = stop.ports[side]
+        if (!gate) continue
+        const k = key(...gate)
+        if (
+          equal(gate, was?.ports?.[side]) &&
+          next.paths[k] === park.paths[k] &&
+          equal(next.land[k], park.land[k]) &&
+          equal(next.decks?.[k], park.decks?.[k])
+        )
+          continue
+        if (before?.queueOwner[k] && !before.trails.get(was)?.some((at) => key(...at) === k)) conflict()
+        if ((next.paths[k] === 'queue') !== (side === 'in')) conflict()
+        if (gateError(saved.s, saved.net, b, side, gate[0], gate[1], i)) conflict()
+      }
+    }
+  }
+}
 export function applyEdit(park, edit, net) {
   // Only replace changed entries here. The final validation round-trip
   // already materializes a completely independent park, including guests.
@@ -102,5 +137,7 @@ export function applyEdit(park, edit, net) {
     next[target] = Array.from(data.values())
   }
   if (edit.entry) next.log = [edit.entry, ...next.log].slice(0, 40)
-  return { ...decodePark(JSON.stringify(next), { s: park, net }), remap }
+  const saved = decodePark(JSON.stringify(next), { s: park, net })
+  checkRideEdits(park, net, next, saved)
+  return { ...saved, remap }
 }

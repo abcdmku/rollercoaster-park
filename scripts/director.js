@@ -95,7 +95,7 @@ import { joinQueue } from './operations.js'
     cashLabels.clear()
     if (j === 1 || j === 2) watchCash(s, (event) => cashLabels.add(event, filmTime))
     view.cameraUpdate()
-    view.rebuild(s)
+    view.rebuild(s, net)
     view.dirty = true
     if (j === 3) {
       ortho(0.1, 5.5, 1.92, 0.19, 0.62)
@@ -140,7 +140,7 @@ import { joinQueue } from './operations.js'
         const b = wheelSite
         build(s, net, b.type, b.x, b.z, b.rot, { ports: b.ports, open: true })
         net = connect(s)
-        view.rebuild(s)
+        view.rebuild(s, net)
         sound.play(buildSound(b.type), 0.85)
       }
     }

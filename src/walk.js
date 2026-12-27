@@ -1,6 +1,6 @@
 import { clamp, findRoute, key, pathY, TAU } from './park.js'
-import { queueApproach, queueEntry } from './operations.js'
-import { counters, serviceSites } from './visit.js'
+import { queueApproach, queueTiles } from './operations.js'
+import { counters, publicPath, serviceSites } from './visit.js'
 
 // The local camera can walk freely, match a queue position or follow a visitor.
 export const tileOf = (p) => [Math.round(p.x), Math.round(p.z)]
@@ -24,14 +24,24 @@ export function walkHeightAt(s, px, pz, guest) {
   return (deck.low + (0.5 + offset) * deck.rise) * 0.38
 }
 
+// Only the last square is open to free walking. Anyone who leaves a line
+// partway through can retrace it back to the public path.
+function destination(net, k) {
+  if (publicPath(net, k)) return true
+  const { sitesByTile, next } = queueGuide(net)
+  return !!sitesByTile[k] && !next[k]
+}
+
 export function nearestPath(net, x, z, avoidGates = false) {
   let best = Infinity,
     tile = null
   // The path graph already keeps each connected coordinate in link order.
   for (const at of net.tiles || []) {
     const [a, b] = at
-    const d = (a - x) ** 2 + (b - z) ** 2 + (avoidGates && net.ports[key(a, b)] ? 6 : 0)
+    const d = (a - x) ** 2 + (b - z) ** 2
     if (d < best) {
+      const k = key(a, b)
+      if (!(avoidGates ? publicPath(net, k) : destination(net, k))) continue
       best = d
       tile = at
       if (!d) break
@@ -77,7 +87,11 @@ function clear(net, at, x, z) {
     b = Math.round(z)
   if (!net.links[key(a, b)]) return false
   const [i, j] = tileOf(at)
-  if ((a !== i || b !== j) && !linked(net, i, j, a, b)) return false
+  if (a !== i || b !== j) {
+    if (!linked(net, i, j, a, b)) return false
+    const k = key(a, b)
+    if (!destination(net, k) && queueGuide(net).next[key(i, j)] !== k) return false
+  }
   const u = Math.round(x + (x > a ? radius : -radius))
   const v = Math.round(z + (z > b ? radius : -radius))
   if (a !== u && !linked(net, a, b, u, b)) return false
@@ -93,18 +107,23 @@ function slide(p, net, dx, dz) {
   }
 }
 
-export function entrances(net) {
-  if (net.entrances) return net.entrances
-  const sites = []
+function queueGuide(net) {
+  if (net.queueGuide) return net.queueGuide
+  const sites = [],
+    sitesByTile = {},
+    next = {}
   for (const ride of net.rides) {
     for (let index = 0; index <= (ride.stops?.length || 0); index++) {
-      const at = queueEntry(net, ride, index)
-      if (!at || !net.links[key(...at)]) continue
+      const line = queueTiles(net, ride, index)
+      if (!line || line.length < 2) continue
+      for (let j = 1; j < line.length; j++) next[key(...line[j - 1])] = key(...line[j])
+      const at = line.at(-1)
       // Approach a painted queue from the back and look along it toward the gate.
       const approach = queueApproach(net, ride, index)
+      if (!ride.access || !approach || !net.links[key(...at)]) continue
       const [x, z] = approach
       const dir = x > at[0] ? 0 : x < at[0] ? 2 : z > at[1] ? 1 : 3
-      sites.push({
+      const site = {
         get name() {
           return ride.name + (ride.stops?.length ? ' · Station ' + (index + 1) : '')
         },
@@ -113,21 +132,41 @@ export function entrances(net) {
         ride,
         index,
         dir,
-      })
+      }
+      sites.push(site)
+      for (const tile of line) sitesByTile[key(...tile)] = site
     }
   }
-  return (net.entrances = sites)
+  return (net.queueGuide = { sites, sitesByTile, next })
 }
 
-export function nearby(p, net, sites = entrances(net)) {
+export const entrances = (net) => queueGuide(net).sites
+
+// A click anywhere on a line leads to its joining point, even when the
+// middle of the line runs beside another station's path.
+export function guideTarget(net, x, z) {
+  const site = queueGuide(net).sitesByTile[key(Math.round(x), Math.round(z))]
+  return site ? site.at : nearestPath(net, x, z)
+}
+
+export function nearby(p, net, sites) {
   const [x, z] = tileOf(p)
+  const k = key(x, z)
+  if (!sites) {
+    const { sitesByTile, next } = queueGuide(net)
+    return next[k] ? null : sitesByTile[k] || null
+  }
+  const onPath = publicPath(net, k)
   let site = null,
     best = 1.52
   for (const item of sites) {
     const [a, b] = item.at
-    if ((x !== a || z !== b) && !linked(net, x, z, a, b)) continue
+    if (item.food) {
+      if (!onPath) continue
+      if ((x !== a || z !== b) && !linked(net, x, z, a, b)) continue
+    } else if (x !== a || z !== b) continue
     const d = Math.hypot(p.x - a, p.z - b)
-    if (d < best) {
+    if (d < best || (d === best && item.ride.id === p.prefer)) {
       site = item
       best = d
     }
@@ -136,12 +175,12 @@ export function nearby(p, net, sites = entrances(net)) {
 }
 
 export function walkTo(p, net, at, name) {
-  if (!net.links[key(...at)]) return false
+  if (!destination(net, key(...at))) return false
   const from = tileOf(p)
   const path = findRoute(net, from, at)
   if (!path) return false
   const steps = [from, ...path]
-  const entry = entrances(net).find((site) => site.at[0] === at[0] && site.at[1] === at[1])
+  const entry = queueGuide(net).sitesByTile[key(...at)]
   if (entry) {
     const [x, z] = entry.approach
     // A dead end can have a fence behind the last place in line. Keep
@@ -326,14 +365,5 @@ export function trackVisitor(p, guest, net, dt, reduced, initial = false) {
 }
 
 export function interaction(s, net, p) {
-  const ride = nearby(p, net)
-  const food = nearby(p, net, serviceSites(s, net))
-  if (
-    food &&
-    (!ride ||
-      (key(...tileOf(p)) === key(...food.at) &&
-        (p.prefer === food.ride.id || key(...tileOf(p)) !== key(...ride.at))))
-  )
-    return food
-  return ride || food
+  return nearby(p, net) || nearby(p, net, serviceSites(s, net))
 }

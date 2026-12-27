@@ -16,6 +16,7 @@ import {
   plan,
 } from '../src/park.js'
 import { trackPlan, curveFor } from '../src/coaster.js'
+import { autoGates, setGate } from '../src/build.js'
 const simulate = (park, net, seconds) => {
   for (let i = 0; i < seconds * 10; i++) step(park, net, 0.1)
 }
@@ -54,8 +55,13 @@ test('removing the only access path disables admission and safely redirects gues
   let park = newPark('free'),
     net = connect(park)
   build(park, net, 'tea', 0, 8)
-  net = connect(park)
   let ride = park.objects.at(-1)
+  assert.equal(ride.open, false)
+  setGate(park, connect(park), ride, 'in', 0, 11)
+  setGate(park, connect(park), ride, 'out', 1, 11)
+  build(park, connect(park), 'queue', 0, 12)
+  ride.open = true
+  net = connect(park)
   assert.ok(active(ride))
   let p = person(park, '', [0, 13])
   plan(park, p, net, () => 0.6)
@@ -67,6 +73,9 @@ test('removing the only access path disables admission and safely redirects gues
   simulate(park, net, 10)
   assert.equal(ride.rides, 0)
   build(park, net, 'path', 1, 12)
+  assert.equal(connect(park).places.length, 0)
+  build(park, connect(park), 'queue', 0, 12)
+  ride.open = true
   assert.equal(connect(park).places[0], ride)
 })
 test('terrain, water, funds and bounds constrain the builder', () => {
@@ -96,6 +105,9 @@ test('changing height, completing, pricing and removing a custom circuit', () =>
   ]
   let { x, z, options } = trackPlan(points)
   build(park, connect(park), 'custom', x, z, 0, options)
+  const track = park.objects.at(-1)
+  autoGates(park, connect(park), track)
+  track.open = true
   let n = connect(park),
     ride = n.places[0]
   assert.ok(ride.access)
@@ -127,6 +139,8 @@ test('mechanics repair failed rides and custodians remove litter', () => {
   let park = newPark('free')
   build(park, connect(park), 'tea', 0, 8)
   let ride = park.objects.at(-1)
+  autoGates(park, connect(park), ride)
+  ride.open = true
   ride.broken = true
   ride.condition = 0
   person(park, 'mechanic')
