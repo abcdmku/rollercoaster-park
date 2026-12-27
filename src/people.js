@@ -1,6 +1,8 @@
-import { Kit, V, T, palette, white, dark, gold, shade, balloon } from './kit.js'
+import { Kit, V, T, palette, white, dark, gold, shade, balloon, lit } from './kit.js'
 import { weather, height, pathY, TAU } from './park.js'
 import { disc, shadeMaterial } from './world.js'
+import { surface } from './lighting.js'
+import { compactGuests } from './compactGuests.js'
 import { guestPosition, walkHeightAt } from './walk.js'
 
 // Little turned shapes with a flat face towards the camera. Each ring is
@@ -232,78 +234,7 @@ export function legShape(k) {
   k.box(0xffedc9, 0, -0.172, 0.017, 0.088, 0.023, 0.127)
 }
 
-// At park-map scale an eye is a single pixel. Keep the same silhouettes,
-// clothes, hair and joint pivots, but drop the sub-pixel trim and seams.
-function smallGuest(k, { c, skin, hair, cap, glasses, pack, style, job }) {
-  const belt = style === 2 ? 0x95324f : style === 3 ? 0x544567 : 0x29375a
-  shape(
-    k,
-    belt,
-    [
-      [0.158, 0.096, 0.077],
-      [0.24, 0.105, 0.084],
-    ],
-    6,
-  )
-  shape(
-    k,
-    c,
-    [
-      [0.22, 0.11, 0.093],
-      [0.345, 0.16, 0.092],
-      [0.394, 0.146, 0.088],
-      [0.43, 0.065, 0.052],
-    ],
-    6,
-  )
-  if (style === 1 || style === 4)
-    for (const y of [0.28, 0.34]) k.box(white, 0, y, 0, 0.192, 0.022, 0.166)
-  if (style === 2) k.box(belt, 0, 0.28, 0.08, 0.126, 0.116, 0.019)
-  if (pack) k.box(0xb96029, 0, 0.31, -0.122, 0.164, 0.179, 0.114)
-  shape(
-    k,
-    skin,
-    [
-      [0.406, 0.055, 0.056],
-      [0.454, 0.077, 0.073, 0.014],
-      [0.502, 0.13, 0.123, 0.009],
-      [0.62, 0.136, 0.123, 0.009],
-    ],
-    8,
-  )
-  k.blob(hair, 0, 0.578, -0.049, 0.277, 0.213, 0.205)
-  shape(
-    k,
-    cap ? c : hair,
-    [
-      [0.604, 0.143, 0.14],
-      [0.663, 0.14, 0.134],
-      [cap ? 0.716 : 0.69, 0.088, 0.09],
-      [cap ? 0.734 : 0.706, 0, 0],
-    ],
-    8,
-  )
-  if (cap) k.box(c, 0, 0.62, 0.127, 0.234, 0.026, 0.169)
-  else if (style === 1 || style === 4) k.blob(hair, 0, 0.543, -0.15, 0.135, 0.286, 0.128)
-  else if (style === 3) k.blob(hair, 0, 0.659, 0.021, 0.31, 0.149, 0.226)
-  for (const x of [-0.045, 0.045])
-    if (glasses) k.box(ink, x, 0.55, 0.129, 0.08, 0.057, 0.017)
-    else
-      k.face(
-        ink,
-        V(x - 0.013, 0.53, 0.124),
-        V(x + 0.013, 0.53, 0.124),
-        V(x + 0.013, 0.57, 0.124),
-        V(x - 0.013, 0.57, 0.124),
-      )
-  uniform(k, job)
-}
-
-function smallLeg(k) {
-  k.box(0x343656, 0, -0.045, 0, 0.076, 0.11, 0.082)
-  k.box(white, 0, -0.115, 0, 0.063, 0.055, 0.067)
-  k.box(0x3b2530, 0, -0.157, 0.016, 0.085, 0.062, 0.127)
-}
+const guestSurface = surface(lit.clone(), 'paint', true)
 
 export function avatar(f) {
   const root = new T.Group(),
@@ -319,9 +250,9 @@ export function avatar(f) {
   }
   portrait(face, costume)
   outfit(body, costume)
-  const head = face.mesh()
+  const head = face.mesh(guestSurface)
   head.position.y = 0.49
-  root.add(body.mesh(), head)
+  root.add(body.mesh(guestSurface), head)
   const arms = [],
     legs = []
   for (const side of [-1, 1]) {
@@ -329,8 +260,8 @@ export function avatar(f) {
       arm = new Kit()
     armShape(arm, costume.skin, true)
     legShape(leg)
-    const l = leg.mesh(),
-      a = arm.mesh()
+    const l = leg.mesh(guestSurface),
+      a = arm.mesh(guestSurface)
     l.position.set(side * 0.05, 0.19, 0)
     a.position.set(side * 0.13, 0.363, 0)
     arms.push(a)
@@ -378,7 +309,7 @@ export function guests(scene, park) {
   let opacity = 1
   function batch(draw, slots = 760) {
     const kit = new Kit()
-    const object = draw(kit) || kit.mesh()
+    const object = draw(kit, slots) || kit.mesh(guestSurface)
     const inst = new T.InstancedMesh(object.geometry, object.material, slots)
     inst.instanceMatrix.setUsage(T.DynamicDrawUsage)
     inst.receiveShadow = object.geometry !== disc
@@ -390,12 +321,14 @@ export function guests(scene, park) {
     else inst.userData.noMirror = true
     layers.push(inst)
     scene.add(inst)
-    return (m) => {
+    const pose = object.geometry.attributes.guestPose
+    return (m, look, stride, left, right) => {
       if (inst.count === inst.instanceMatrix.count) return
       if (fade && fade.getX(inst.count) !== opacity) {
         fade.setX(inst.count, opacity)
         fade.needsUpdate = true
       }
+      if (pose) pose.setXYZW(inst.count, look, stride, left, right)
       inst.setMatrixAt(inst.count++, m)
     }
   }
@@ -419,15 +352,8 @@ export function guests(scene, park) {
     leg: batch(legShape, 1520),
     arms: skins.map((skin, i) => batch((k) => armShape(k, skin, i % 2), 1520)),
   }
-  const small = {
-    bodies: looks.map((look) => batch((k) => smallGuest(k, look))),
-    leg: batch(smallLeg, 1520),
-    arms: skins.map((skin) =>
-      batch((k) => {
-        k.box(skin, 0, -0.089, 0.014, 0.065, 0.199, 0.073)
-      }, 1520),
-    ),
-  }
+  const small = batch((k, slots) => compactGuests(k, looks, slots))
+  const tools = [15, 16, 17].map((job) => batch((k) => uniform(k, job)))
   const balloons = palette.map((c) => batch((k) => balloon(k, 0.13, 0.22, 0.034, c, 0.8)))
   const umbrellas = palette.map((c) => batch((k) => parasol(k, c)))
   const bag = batch((k) => {
@@ -454,7 +380,7 @@ export function guests(scene, park) {
     frustum = new T.Frustum(),
     bounds = new T.Sphere(),
     position = []
-  return (t, walker, multiplayer, camera, viewportHeight, cut, waterLevel) => {
+  return (t, walker, multiplayer, camera, viewportHeight, cut, waterLevel, lowPower) => {
     for (const layer of layers) {
       layer.count = 0
       if (cut) layer.visible = false
@@ -467,6 +393,7 @@ export function guests(scene, park) {
     }
     const clip = projection.elements
     const pixels = camera ? camera.projectionMatrix.elements[5] * viewportHeight * 0.5 : Infinity
+    const detail = lowPower ? 100 : 76
     const rain = weather(s).sky === 'rain'
     const passes = multiplayer ? 0 : s.passes?.length || 0
     for (let index = 0; index < s.people.length + passes; index++) {
@@ -501,20 +428,26 @@ export function guests(scene, park) {
       // Clip-space W is the depth for a perspective camera and 1 on the
       // orthographic map. Use projected size to stagger detail changes.
       const depth = clip[3] * x + clip[7] * (y + 0.35) + clip[11] * z + clip[15]
-      const { bodies, leg, arms } = pixels * scale < depth * 62 ? small : full
       matrix
         .makeRotationY(p.dir + f * 0.032)
         .scale(size.setScalar(scale))
         .setPosition(x, y + 0.011 * Math.abs(f), z)
-      bodies[i](matrix)
+      const left = !p.souvenir,
+        right = !p.balloon && !umbrella && i !== 15
+      if (pixels * scale < depth * detail) {
+        small(matrix, i, f, Number(left), Number(right))
+        if (p.job) tools[i - 15](matrix)
+      } else {
+        full.bodies[i](matrix)
+        for (let side = -1; side <= 1; side += 2) {
+          limb(full.leg, side * f * 0.54, side * 0.05, 0.19)
+          const free = side < 0 ? left : right
+          limb(full.arms[i % 5], free ? -side * f * 0.51 : 0, side * 0.126, 0.363)
+        }
+      }
       if (p.balloon) balloons[tint](matrix)
       if (umbrella) umbrellas[tint](matrix)
       if (p.souvenir) bag(matrix)
-      for (let side = -1; side <= 1; side += 2) {
-        limb(leg, side * f * 0.54, side * 0.05, 0.19)
-        const busy = side === 1 ? p.balloon || umbrella || i === 15 : p.souvenir
-        limb(arms[i % 5], busy ? 0 : -side * f * 0.51, side * 0.126, 0.363)
-      }
       shadow(matrix.makeScale(0.394, 1, 0.299).setPosition(x + 0.041, y + 0.008, z + 0.018))
     }
     opacity = 1
@@ -525,6 +458,12 @@ export function guests(scene, park) {
         layer.instanceMatrix.clearUpdateRanges()
         layer.instanceMatrix.addUpdateRange(0, layer.count * 16)
         layer.instanceMatrix.needsUpdate = true
+        const pose = layer.geometry.attributes.guestPose
+        if (pose) {
+          pose.clearUpdateRanges()
+          pose.addUpdateRange(0, layer.count * 4)
+          pose.needsUpdate = true
+        }
       }
     }
   }

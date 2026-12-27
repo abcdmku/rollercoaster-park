@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from 'three'
 import { View } from '../src/view.js'
+import { FrameBudget } from '../src/display.js'
+import { SceneryCache } from '../src/sceneryCache.js'
 import { SceneryShadows, shadePark } from '../src/shadows.js'
 import { Lake, Reflections } from '../src/water.js'
 
@@ -11,7 +13,8 @@ test('desktop cameras keep full resolution until the player selects a lower budg
     w: 1920,
     h: 1080,
     canvas,
-    noInk: true,
+    budget: new FrameBudget(),
+    finish: 'classic',
     renderer: {
       setSize(width, height) {
         Object.assign(canvas, { width, height })
@@ -24,10 +27,73 @@ test('desktop cameras keep full resolution until the player selects a lower budg
   }
   assert.deepEqual(pixels(false), [1920, 1080, 'auto'])
   assert.deepEqual(pixels(true), [1920, 1080, 'auto'])
-  view.lowPower = true
+  view.budget.select('fast')
   assert.deepEqual(pixels(true), [1280, 720, 'auto'])
-  view.noInk = false
+  view.finish = 'pixel'
   assert.deepEqual(pixels(true), [480, 270, 'pixelated'])
+})
+
+test('a still camera reuses opaque scenery while drawing the live train and transparent water', () => {
+  const cache = new SceneryCache()
+  const scene = new T.Scene()
+  const water = new T.Mesh()
+  water.material.transparent = true
+  water.userData.ground = true
+  const track = new T.Mesh()
+  track.userData.staticShadow = true
+  const train = new T.Mesh()
+  const background = (scene.background = new T.Color())
+  const camera = new T.OrthographicCamera()
+  const view = {
+    camera,
+    lowPower: true,
+    lighting: 0,
+    canvas: { width: 768, height: 432 },
+    s: {},
+    world: scene.add(track, train, water),
+    sun: new T.DirectionalLight(),
+    fill: new T.HemisphereLight(),
+  }
+  const passes = []
+  const renderer = {
+    autoClear: true,
+    setRenderTarget() {},
+    render(level, eye) {
+      if (level !== scene) return
+      passes.push([track, train, water].map((o) => eye.layers.test(o.layers)))
+    },
+  }
+  cache.prepare(view)
+  assert(!cache.use(view, false))
+  for (let i = 0; i < 2; i++) {
+    assert(cache.use(view, false))
+    cache.draw(renderer, scene, camera, view.canvas)
+    assert.equal(scene.background, background)
+    assert.equal(renderer.autoClear, true)
+    assert(camera.layers.test(track.layers))
+  }
+  assert.deepEqual(passes, [
+    [true, false, false],
+    [false, true, true],
+    [false, true, true],
+  ])
+  camera.position.x++
+  camera.updateMatrixWorld()
+  assert(!cache.use(view, false))
+  assert(!cache.valid)
+  assert(cache.use(view, false))
+  camera.zoom++
+  camera.updateProjectionMatrix()
+  assert(!cache.use(view, false))
+  assert(cache.use(view, false))
+  view.canvas.width++
+  assert(!cache.use(view, false))
+  assert(!cache.use(view, true))
+  view.s.draft = {}
+  assert(!cache.use(view, false))
+  view.s.draft = null
+  view.lighting = 2
+  assert(!cache.use(view, false))
 })
 
 test('stationary scenery shadows are cached separately from moving train shadows', () => {

@@ -1,4 +1,5 @@
-import { T, V, Kit, teal, white, dark, gold, steel, red, shade, fence, polar, pennant } from './kit.js'
+import { T, V, teal, white, dark, gold, steel, red, shade, fence, polar, pennant } from './kit.js'
+import { RideKit as Kit } from './rideKit.js'
 import { PI, TAU, key, rng } from './park.js'
 import { familyOf } from './families.js'
 import { carCount, registerTrack } from './operations.js'
@@ -337,6 +338,7 @@ function coasterCar(body, deep) {
   // A continuous crash pad with separate grips for the two seats.
   car.box(body, 0.258, 0.516, 0, 0.067, 0.093, 0.512)
   car.box(gold, 0.253, 0.563, 0, 0.075, 0.019, 0.507)
+  car.closeUp = true
   for (const side of [-1, 1]) {
     const at = (z, y) => V(0.265, y, side * z)
     for (const z of [0.04, 0.211]) {
@@ -347,6 +349,7 @@ function coasterCar(body, deep) {
     for (const z of [0.054, 0.194])
       car.beam(gold, at(z, 0.617), at(z + 0.007, 0.617), 0.028, 0.028, true)
   }
+  car.closeUp = false
   return car
 }
 

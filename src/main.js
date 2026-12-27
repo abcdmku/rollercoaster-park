@@ -58,12 +58,11 @@ import { View } from './view.js'
 import { CashLabels } from './cashLabels.js'
 
 import { Kit, V, T } from './kit.js'
-import { thumbnail } from './thumbnails.js'
+import { imageFor } from './thumbnails.js'
 import {
   defaultPiece,
   replaceBrake,
   sections,
-  vectors,
   directions,
   design,
   advance,
@@ -85,6 +84,7 @@ import {
   autoGates,
   extendPath,
   pathSection,
+  nearestPlot,
 } from './build.js'
 import { skies } from './lighting.js'
 import { paintOpening } from './loading.js'
@@ -217,15 +217,19 @@ const waterKey = gameId + '-reflections'
 const performanceKey = gameId + '-performance-mode'
 try {
   const shading = readSetting(shadingKey)
-  if (shading != null) view.noInk = shading === 'off'
+  if (shading === 'on' || shading === 'pixel') view.finish = 'pixel'
+  if (shading === 'off' || shading === 'smooth') view.finish = 'smooth'
+  if (shading === 'classic') view.finish = 'classic'
   view.reflections = readSetting(waterKey) !== 'off'
-  view.lowPower = readSetting(performanceKey) === 'on'
+  const mode = readSetting(performanceKey)
+  if (mode === 'fast' || mode === 'on') view.budget.select('fast')
+  if (mode === 'full') view.budget.select('full')
 } catch {
   // Use device defaults when site storage is unavailable.
 }
-function rememberView(key, on) {
+function rememberView(key, value) {
   try {
-    localStorage.setItem(key, on ? 'on' : 'off')
+    localStorage.setItem(key, typeof value === 'string' ? value : value ? 'on' : 'off')
   } catch {
     // The choice still applies to the current session.
   }
@@ -363,15 +367,10 @@ function receivePark(saved, clock, { first, correction, own, remap }) {
   if (remap) target = new Map(remap).get(target) || target
   speed = clock
   if (clock) lastSpeed = clock
-  if (
-    correction &&
-    saved.s.objects.length === s.objects.length &&
-    saved.s.objects.every((b, i) => b.id === s.objects[i].id)
-  ) {
-    // Keep the meshes and animation closures bound to their live ride objects.
-    saved.s.objects.forEach((b, i) => Object.assign(s.objects[i], b))
-    Object.assign(s, { ...saved.s, objects: s.objects })
-    net = connect(s)
+  if (correction) {
+    s = saved.s
+    net = saved.net
+    watchCash(s, displayCash)
     view.dirty = true
   } else {
     if (!own) undoStack = []
@@ -397,7 +396,7 @@ function receivePark(saved, clock, { first, correction, own, remap }) {
     if (view.riding && !net.byId[view.riding]) view.riding = null
     if (target) selected = net.byId[target] || s.people.find((p) => p.id === target)
     if (target && !selected) close()
-    updateWorld()
+    updateWorld(saved.net)
     if (panel && panel !== 'coop') render()
   }
   if (target) {
@@ -688,8 +687,8 @@ function center(b) {
   view.cameraUpdate()
   drawMap()
 }
-function updateWorld() {
-  net = connect(s)
+function updateWorld(connected) {
+  net = connected || connect(s)
   if (view.walk && !recoverWalk(view.walk, net)) view.walk = null
   view.rebuild(s)
   drawGrid(view, gridLock || !!item || !!gateMode)
@@ -1115,8 +1114,6 @@ const field = (label, html) => '<fieldset><legend>' + label + '</legend>' + html
 const toggle = (action, text, on = false, tip = '') => button(action, text, on ? 'on' : '', tip)
 const buttons = (values, value, act) =>
   bar(...values.map(([id, name, tip]) => toggle(act + ':' + id, name, id === value, tip)))
-const imageFor = (t) =>
-  '<img class="model" draggable="false" alt="" src="' + thumbnail(view.renderer, t) + '">'
 const panels = windows({
   button,
   bar,
@@ -1877,18 +1874,36 @@ function render(refresh = false) {
         ),
       ) +
       bar(button('walk', 'Walk as a guest (X)', 'good')) +
-      bar(
-        toggle(
-          'performance',
-          'Performance mode',
-          view.lowPower,
-          'Use smaller shadows, 720p or lower and no reflections',
+      field(
+        'Art style',
+        buttons(
+          [
+            ['classic', 'Classic', 'Fine pixel texture and inked edges at display resolution'],
+            ['smooth', 'Smooth', 'Continuous shades and soft edges'],
+            ['pixel', 'Pixels', 'Large pixels and 256 colours in first person'],
+          ],
+          view.finish,
+          'artstyle',
         ),
-        view.lowPower ? '' : toggle('reflections', 'Water reflections', view.reflections),
+      ) +
+      field(
+        'Performance',
+        buttons(
+          [
+            ['auto', 'Auto', 'Adjust detail to keep the park moving smoothly'],
+            ['full', 'Full detail', 'Full shadows, reflections and antialiasing'],
+            ['fast', 'Fast', 'Lighter effects and simpler distant models'],
+          ],
+          view.budget.mode,
+          'detail',
+        ),
       ) +
       bar(toggle('cashlabels', 'Show ride income and costs', cashLabels.enabled)) +
       bar(toggle('cut', 'Underground cutaway (U)', view.cut)) +
-      bar(toggle('grid', 'Show grid', gridLock), toggle('ink', 'Pixel shading', !view.noInk)) +
+      bar(
+        toggle('grid', 'Show grid', gridLock),
+        view.budget.mode === 'fast' ? '' : toggle('reflections', 'Water reflections', view.reflections),
+      ) +
       bar(button('home', 'Reset view'), button('map', 'Park map')) +
       bar(button('help', 'Keyboard controls'))
   } else if (panel === 'canceltrack') {
@@ -2429,15 +2444,15 @@ function act(command) {
     gridLock = !gridLock
     drawGrid(view, gridLock)
   }
-  if (a === 'ink') {
-    view.noInk = !view.noInk
+  if (a === 'artstyle') {
+    view.finish = v
     view.dirty = true
-    rememberView(shadingKey, !view.noInk)
+    rememberView(shadingKey, v)
   }
-  if (a === 'performance') {
-    view.lowPower = !view.lowPower
+  if (a === 'detail') {
+    view.budget.select(v)
     view.dirty = true
-    rememberView(performanceKey, view.lowPower)
+    rememberView(performanceKey, v)
   }
   if (a === 'cashlabels') {
     cashLabels.enabled = !cashLabels.enabled
@@ -2716,11 +2731,12 @@ function preview(x, y) {
   }
   if (item === 'custom') {
     if (s.draft) return
-    let draft = blueprintAt(a, b)
-    let err = validateDesign(s, net, draft)
-    drawDraft(view, draft, null, true, !!err)
-    highlight(view, layout ? design(draft).foot : stationTiles(draft), !err)
-    tooltip(err || (layout ? 'Layout' : 'Station') + ' · ' + money(design(draft).cost), x, y)
+    const draft = blueprintAt(a, b)
+    const trace = design(draft)
+    const err = validateDesign(s, net, draft, trace)
+    drawDraft(view, draft, null, true, !!err, -1, trace)
+    highlight(view, layout ? trace.foot : stationTiles(draft), !err)
+    tooltip(err || (layout ? 'Layout' : 'Station') + ' · ' + money(trace.cost), x, y)
     return
   }
   if (stepPath && cursor) return
@@ -3574,42 +3590,27 @@ function blueprintAt(x, z) {
   }
 }
 function findLand() {
+  const position =
+    item === 'custom' ? nearestPlot(s, net, view.cx, view.cz, rotation, blueprintAt) : findBuildingPlot()
+  if (!position) throw Error('No clear plot found')
+  center(position)
+  message('Suitable ground at the center of the view')
+}
+function findBuildingPlot() {
   let best = Infinity,
     position
   for (let x = -26; x <= 26; x++)
     for (let z = -26; z <= 26; z++) {
       let score = Math.hypot(x - view.cx, z - view.cz)
-      if (score >= best) continue
-      if (item === 'custom') {
-        let draft = blueprintAt(x, z)
-        if (validateDesign(s, net, draft)) continue
-        let [dx, dz] = vectors[rotation]
-        for (let i = -3; i <= 10; i++)
-          for (let j = -6; j <= 6; j++) {
-            let a = x + dx * i - dz * j,
-              b = z + dz * i + dx * j,
-              k = key(a, b)
-            if (
-              Math.max(Math.abs(a), Math.abs(b)) > LIMIT ||
-              s.paths[k] ||
-              ground(s, a, b).kind === 'water'
-            )
-              score += 2
-            if (net.occupied[k]) score += goods[net.occupied[k].type].group === 'scenery' ? 0.36 : 3
-          }
-      } else {
-        if (checkBuild(s, net, item, x, z, rotation)) continue
-        for (let c of cells({ type: item, x, z, rot: rotation }))
-          if (net.occupied[key(...c)]) score += 0.33
-      }
+      if (score >= best || checkBuild(s, net, item, x, z, rotation)) continue
+      for (let c of cells({ type: item, x, z, rot: rotation }))
+        if (net.occupied[key(...c)]) score += 0.33
       if (score < best) {
         best = score
         position = { x, z }
       }
     }
-  if (!position) throw Error('No clear plot found')
-  center(position)
-  message('Suitable ground at the center of the view')
+  return position
 }
 const layoutsKey = gameId + '-blueprints'
 function loadTracks() {

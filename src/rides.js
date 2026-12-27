@@ -1,7 +1,6 @@
 import {
   T,
   V,
-  Kit,
   white,
   dark,
   wood,
@@ -27,6 +26,9 @@ import { gameName } from './identity.js'
 import { fairground } from './fairground.js'
 import { coaster } from './coaster.js'
 import { rideInstances } from './rideInstances.js'
+import { RideKit as Kit } from './rideKit.js'
+import { trackDetail } from './rideDetail.js'
+export { updateAttractionDetail } from './rideDetail.js'
 function wheel(b, k, group, anims) {
   let c = b.color,
     h = 4.48,
@@ -159,11 +161,13 @@ function wheelCabins(stand, seats, bounds) {
   for (let m of [-1, 1]) {
     // The front sill and the brass handrail curve around the rider.
     const grip = V(m * 0.146, -0.183, 0.41)
+    cab.closeUp = true
     cab.beam(gold, V(0, -0.183, 0.434), grip, 0.023, 0.023, true)
     cab.beam(gold, grip, V(m * 0.271, -0.183, 0.327), 0.023, 0.023, true)
     enamel.beam(co, V(0, -0.219, 0.435), V(m * 0.147, -0.219, 0.41), 0.052, 0.034)
     cab.cyl(dark, grip.x, -0.209, grip.z, 0.012, 0.074, 0.012, 6)
     cab.blob(0xffeab6, grip.x, grip.y, grip.z, 0.034)
+    cab.closeUp = false
     for (const z of [-0.184, 0.154]) cab.box(white, 0.318 * m, -0.029, z, 0.037, 0.408, 0.037)
     riders.blob(m < 0 ? teal : gold, m * 0.116, -0.19, 0.118, 0.209, 0.25, 0.155)
     riders.blob(0xffbc84, m * 0.116, -0.052, 0.131, 0.175, 0.188, 0.168)
@@ -207,8 +211,10 @@ function carousel(b, k, group, anims) {
       for (let side of [-1, 1]) {
         horses.blob(dark, 0.432, y + 0.38, side * 0.101, 0.038)
         horses.cyl(col, 0.346, y + 0.48, side * 0.065, 0.047, 0.147, 0.006, 5)
+        horses.closeUp = true
         horses.beam(0xd52f24, V(0.5, y + 0.265, side * 0.088), V(0.5, y + 0.42, side * 0.088), 0.031)
         horses.beam(0xdba92f, V(0.51, y + 0.31, side * 0.1), V(0.07, y + 0.27, side * 0.131), 0.022)
+        horses.closeUp = false
       }
       horses.box(0x6c3929, 0.239, y + 0.33, 0, 0.093, 0.329, 0.23, 0, 0, -0.41)
       horses.box(palette[i % 6], 0, y + 0.125, 0, 0.29, 0.168, 0.37)
@@ -460,7 +466,12 @@ function servingWindow(k, t, c, skin) {
   k.box(white, -0.059, 0.724, 1.396, 0.071, 0.043, 0.013)
   const frame = k.frame.clone()
   k.frame.multiply(new T.Matrix4().makeTranslation(0, 0.24, 1.326)).scale(V(1.23, 1.23, 1.23))
+  k.far.box(skin, 0, 0.533, 0.016, 0.218, 0.217, 0.22)
+  for (const x of [-0.045, 0.045]) k.far.box(hair, x, 0.549, 0.131, 0.026, 0.042, 0.015)
+  k.far.box(c, 0, 0.646, 0.032, 0.24, 0.071, 0.268)
+  k.closeUp = true
   portrait(k, { skin, hair, c, cap: true })
+  k.closeUp = false
   k.frame.copy(frame)
   for (const sign of [-1, 1]) {
     k.blob(white, sign * 0.164, 0.718, 1.317, 0.137, 0.205, 0.154)
@@ -506,7 +517,9 @@ function shop(b, k) {
     for (let i = 0; i < 13; i++) k.glow().blob(gold, i * 0.239 - 0.935, 1.925, 0.135, 0.092)
     for (const side of [-1, 1]) {
       k.at(0.5, 0, 0, side > 0 ? 0 : PI)
+      k.facade = true
       marquee(k, gameName.toUpperCase(), teal, 1.682, 0.165, 3.23)
+      k.facade = false
       for (let j of [-1, 1]) {
         k.box(0x88412b, j * 1.74, 0.132, 0, 0.874, 0.264, 0.967)
         k.box(0x663d29, j * 1.74, 1, 0.406, 0.389, 0.692, 0.083)
@@ -536,6 +549,7 @@ function shop(b, k) {
   }
   const snacks = ['burger', 'drink', 'ice'].includes(t)
   let c = { ice: 0xff548f, drink: 0x159791, burger: 0xec4324, toilet: 0x3098cf, gift: 0x854eb2 }[t]
+  k.facade = true
   for (let j = 0; j < 4; j++) {
     k.at(0, 0, 0, (j * PI) / 2)
     const word = { ice: 'ICE', drink: 'LEMON', burger: 'BURGER', toilet: 'WC', gift: 'GIFTS' }[t]
@@ -577,6 +591,7 @@ function shop(b, k) {
     k.box(dark, 0.82, 0.884, 1.314, 0.22, 0.22, 0.167)
     k.glow(0.5).box(0x78ffb8, 0.82, 0.902, 1.405, 0.153, 0.064, 0.027)
   }
+  k.facade = false
   k.at()
   k.box(0xafa091, 0, 0.062, 0, 2.922, 0.121, 2.886)
   k.box(0xffe3ab, 0, 0.91, 0, 2.335, 1.655, 2.26)
@@ -800,6 +815,7 @@ export function attractions(s, scene, anims, trains, retained) {
     if (!g.thrill) shops.set(b.type, body)
     group.add(body)
     group.userData.b = b
+    trackDetail(group, body)
     models.set(group, { key: designKey(s, b), group, body, animate, runners })
     scene.add(group)
   }

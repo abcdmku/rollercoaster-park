@@ -11,12 +11,17 @@ function crowd(people) {
   return {
     park,
     draw,
+    parts,
+    compact: () => parts().find((layer) => layer.geometry.attributes.guestPose),
     instances: () => parts().reduce((n, layer) => n + layer.count, 0),
     triangles: () => parts().reduce((n, layer) => n + (layer.count * layer.geometry.index.count) / 3, 0),
-    joints: () =>
-      parts()
+    joints() {
+      const pose = this.compact()?.geometry.attributes.guestPose
+      if (pose) return [pose.getY(0)]
+      return parts()
         .filter((layer) => layer.count === 2)
-        .map((layer) => layer.instanceMatrix.array.slice(0, 32)),
+        .map((layer) => layer.instanceMatrix.array.slice(0, 32))
+    },
   }
 }
 
@@ -45,8 +50,17 @@ test('map crowds preserve all outfits and limbs with a fraction of the close-up 
   const full = group.triangles()
   assert.equal(group.instances(), 600 * 6)
   group.draw(0, null, false, camera, 900)
-  assert.equal(group.instances(), 600 * 6)
-  assert.ok(group.triangles() < full / 4)
+  // One animated mesh for every costume, plus a contact shadow.
+  assert.equal(group.parts().length, 2)
+  assert.equal(group.instances(), 600 * 2)
+  const { guestPose, guestPart, position } = group.compact().geometry.attributes
+  assert.equal(guestPart.count, position.count)
+  assert.deepEqual(
+    new Set(Array.from({ length: guestPart.count }, (_, i) => guestPart.getY(i))),
+    new Set([0, 1, -1, 2, -2]),
+  )
+  for (let i = 0; i < 600; i++) assert.equal(guestPose.getX(i), i % 15)
+  assert.ok(group.triangles() < full / 8)
   group.draw(0, null, false, camera, 900, true)
   assert.equal(group.instances(), 0)
 })
@@ -59,8 +73,8 @@ test('perspective crowds cull offscreen people and retain visible reflections', 
   assert.equal(group.instances(), 6)
   group.park.people[0].line[1] = -30
   group.draw(0, null, false, camera, 720)
-  assert.equal(group.instances(), 6)
-  assert.ok(group.triangles() < close / 4)
+  assert.equal(group.instances(), 2)
+  assert.ok(group.triangles() < close / 8)
   group.park.people[0].line[1] = -2
   camera.position.y = -2
   camera.updateMatrixWorld()
@@ -77,7 +91,7 @@ test('queued guests take steps only while advancing, in both levels of detail', 
   for (const height of [640, 1800]) {
     group.draw(0, null, false, camera, height)
     const idle = group.joints()
-    assert.equal(idle.length, 2)
+    assert.equal(idle.length, height === 640 ? 1 : 2)
     group.draw(0.5, null, false, camera, height)
     assert.deepEqual(group.joints(), idle)
     p.lineMoving = true
@@ -85,4 +99,22 @@ test('queued guests take steps only while advancing, in both levels of detail', 
     group.joints().forEach((pair, i) => assert.notDeepEqual(pair, idle[i]))
     p.lineMoving = false
   }
+})
+
+test('the compact rig keeps occupied hands still and the full model up close in low-power mode', () => {
+  const personWithBag = { ...person(-0.4, -2), souvenir: true }
+  const personWithBalloon = { ...person(0.4, -2, 2), balloon: true }
+  const group = crowd([personWithBag, personWithBalloon])
+  const camera = new T.OrthographicCamera(-5, 5, 5, -5, 0.1, 80)
+  group.draw(0, null, false, camera, 900)
+  assert.equal(group.compact(), undefined)
+  group.draw(0, null, false, camera, 900, false, null, true)
+  const pose = group.compact().geometry.attributes.guestPose
+  assert.equal(pose.getZ(0), 0)
+  assert.equal(pose.getW(0), 1)
+  assert.equal(pose.getZ(1), 1)
+  assert.equal(pose.getW(1), 0)
+  group.draw(0, null, false, camera, 1500, false, null, true)
+  assert.equal(group.compact(), undefined)
+  assert.equal(group.instances(), 14)
 })

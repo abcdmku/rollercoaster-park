@@ -85,8 +85,8 @@ export function advanceInLine(p, trail, stop, ahead, boarding, dt) {
 
 export function leaveLine(p) {
   p.queuing = false
-  delete p.line
-  delete p.lineDistance
-  delete p.lineMoving
-  delete p.position
+  p.line = undefined
+  p.lineDistance = undefined
+  p.lineMoving = undefined
+  p.position = undefined
 }

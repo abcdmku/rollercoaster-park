@@ -1,4 +1,5 @@
-import { T, Kit, V, white, steel, gold, wood, dark, red, palette } from './kit.js'
+import { T, V, white, steel, gold, wood, dark, red, palette } from './kit.js'
+import { RideKit as Kit } from './rideKit.js'
 import { supportClearance } from './supports.js'
 import { PI } from './park.js'
 

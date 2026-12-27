@@ -21,6 +21,7 @@ import { PI, TAU, goods, rng, height, ground, key, near, LIMIT } from './park.js
 import { trestle } from './site.js'
 import { beacon, boat } from './effects.js'
 import { Lake } from './water.js'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 // Group little clusters of lighter and darker leaves in local model space.
 import { surface } from './lighting.js'
 const foliage = surface(lit.clone(), 'foliage')
@@ -100,11 +101,45 @@ export function buildScenery(s, world, anims, layers = retainScenery(s)) {
   return layers[0].lake
 }
 
+// Small flower heads and finials keep their bright facets without carrying
+// the same 36 faces as a boulder. Match their projected area from above.
+function faceted(g) {
+  // Flat shading derives the face normal in the fragment shader. Share the
+  // corner vertices here and use radial normals for the shadow bias.
+  const indexed = mergeVertices(g.deleteAttribute('uv').deleteAttribute('normal'))
+  indexed.computeVertexNormals()
+  return indexed
+}
+const bud = faceted(new T.OctahedronGeometry(0.55)),
+  crown = faceted(new T.IcosahedronGeometry(0.51)),
+  flower = new T.ConeGeometry(0.82, 1, 4, 1, true).rotateY(PI / 4),
+  reed = new T.ConeGeometry(1, 1, 4, 1, true),
+  lily = new T.CircleGeometry(1, 8).rotateX(-PI / 2)
+class SceneryKit extends Kit {
+  blob(c, x, y, z, w, h = w, d = w) {
+    if (w <= 0.2) return this.add(bud, c, x, y, z, w, h, d)
+    if (w <= 0.72) return this.add(crown, c, x, y, z, w, h, d)
+    return super.blob(c, x, y, z, w, h, d)
+  }
+  cyl(c, x, y, z, r, h, top = r, count = 10, rx = 0, rz = 0) {
+    if (Math.max(r, top) < 0.19) count = Math.min(count, 6)
+    return super.cyl(c, x, y, z, r, h, top, count, rx, rz)
+  }
+  // Painted joints and nail heads only need their exposed top.
+  mark(c, x, y, z, w, d) {
+    const l = x - w / 2,
+      r = x + w / 2,
+      a = z - d / 2,
+      b = z + d / 2
+    this.face(c, V(l, y, a), V(l, y, b), V(r, y, b), V(r, y, a))
+  }
+}
+
 // Let each camera cull whole sections of paving trim, shoreline, flowers
 // and props. Keep related details in a single draw per section.
 function section(groups, x, z) {
   const id = Math.floor(x / 16) * 16 + Math.floor(z / 16)
-  if (!groups.has(id)) groups.set(id, new Kit())
+  if (!groups.has(id)) groups.set(id, new SceneryKit())
   return groups.get(id)
 }
 function addScenery(scene, groups) {
@@ -190,8 +225,8 @@ export function landscape(s, scene, anims) {
       tileUV(land, uv, start, x, z, kind)
       if (!holes.has(i) && water && rand() < 0.7) {
         if (rand() < 0.15) {
-          detail.cyl(0x70b340, x, h + 0.012, z, 0.13, 0.02)
-          detail.cyl(0x67a734, x + 0.21, h + 0.012, z - 0.11, 0.11, 0.02)
+          detail.add(lily, 0x70b340, x, h + 0.022, z, 0.13, 1, 0.13)
+          detail.add(lily, 0x67a734, x + 0.21, h + 0.021, z - 0.11, 0.11, 1, 0.11)
           detail.blob(0xff9bb8, x, h + 0.07, z, 0.115)
         }
       }
@@ -211,10 +246,11 @@ export function landscape(s, scene, anims) {
         }
         if (rand() < 0.064 && kind === 'grass')
           for (let n = 0; n < 5; n++)
-            detail.box(
+            detail.add(
+              flower,
               n % 2 ? white : 0xffda31,
               x + rand() * 0.47,
-              h + 0.027,
+              h + 0.032,
               z + rand() * 0.4,
               0.052,
               0.06,
@@ -237,15 +273,15 @@ export function landscape(s, scene, anims) {
               )
               if (rand() < 0.22)
                 for (let l = 0; l < 5; l++)
-                  detail.cyl(
+                  detail.add(
+                    reed,
                     0x629e30,
                     dx + rand() * 0.18 - 0.09,
                     y + 0.14,
                     dz + rand() * 0.16 - 0.1,
                     0.042,
                     0.32 + rand() * 0.4,
-                    0,
-                    4,
+                    0.042,
                   )
             }
           }
@@ -278,15 +314,15 @@ export function landscape(s, scene, anims) {
       if (plank || brick) {
         for (let j = 0; j < 5; j++) {
           const row = z - 0.405 + j * 0.2
-          detail.box(plank ? 0x713f29 : 0xf0b38a, x, y + 0.078, row - 0.094, 1, 0.008, 0.017)
+          detail.mark(plank ? 0x713f29 : 0xf0b38a, x, y + 0.082, row - 0.094, 1, 0.017)
           if (brick) {
             const shift = j % 2 ? 0.25 : 0
             for (let a of [-0.49, 0.01])
-              detail.box(0xf2b385, x + a + shift, y + 0.078, row, 0.018, 0.008, 0.179)
+              detail.mark(0xf2b385, x + a + shift, y + 0.082, row + 0.0035, 0.018, 0.178)
           } else {
-            detail.box(0xf9b765, x, y + 0.08, row - 0.071, 0.98, 0.007, 0.012)
+            detail.mark(0xf9b765, x, y + 0.0835, row - 0.071, 0.98, 0.012)
             for (let side of [-1, 1])
-              detail.box(0x714027, x + side * 0.388, y + 0.08, row, 0.029, 0.008, 0.024)
+              detail.mark(0x714027, x + side * 0.388, y + 0.084, row, 0.029, 0.024)
           }
         }
       }
@@ -342,17 +378,20 @@ export function landscape(s, scene, anims) {
   while (uv.length < land.vertices * 2) uv.push(0.25, 0.25)
   g.geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.castShadow = false
+  g.userData.ground = true
   g.userData.noMirror = true
   scene.add(g)
   addScenery(scene, sections)
   basement(scene, s, sub)
   return lake.build(scene)
 }
-export function tree(k, type, seed, distant = false) {
+export function tree(k, type, seed, distant = false, detail = 'full') {
   let r = rng(seed),
     pine = type === 'pine',
     pink = type === 'pink'
-  k.cyl(0x74422a, 0, 0.52, 0, 0.115, 1.04, 0.073, 6)
+  const full = detail === 'full',
+    fast = detail === 'fast'
+  k.cyl(0x74422a, 0, 0.52, 0, 0.115, 1.04, 0.073, full ? 6 : 4)
   let c = pine
     ? [0x116347, 0x19783e, 0x258745, 0x1a7247][seed % 4]
     : pink
@@ -361,8 +400,17 @@ export function tree(k, type, seed, distant = false) {
   if (pine) {
     for (let j = 0; j < 4; j++) {
       let radius = 0.72 - j * 0.104
-      k.cyl(shade(c, 0.68 + 0.235 * j), 0, 0.93 + j * 0.418, 0, radius, 1.07 - j * 0.038, 0, 8)
-      if (distant) continue
+      k.cyl(
+        shade(c, 0.68 + 0.235 * j),
+        0,
+        0.93 + j * 0.418,
+        0,
+        radius,
+        1.07 - j * 0.038,
+        0,
+        fast ? 6 : 8,
+      )
+      if (distant || fast) continue
       for (let i = 0; i < 6; i++) {
         let a = (i * TAU) / 6 + j * 0.1
         k.cyl(
@@ -373,16 +421,23 @@ export function tree(k, type, seed, distant = false) {
           radius * 0.38,
           0.56,
           0,
-          5,
+          full ? 5 : 3,
         )
       }
     }
   } else {
+    // Keep the same seeded colours, volume and large lobes at each detail.
+    let accent = 0
+    const cluster = (color, x, y, z, w, h, d) => {
+      if (fast && w <= 0.55 && accent++ % 3) return
+      if (full) k.blob(color, x, y, z, w, h, d)
+      else k.add(w > 0.55 && (!fast || x === 0) ? crown : bud, color, x, y, z, w, h, d)
+    }
     for (let j = 0; j < 8; j++) {
       let a = (TAU * j) / 7,
         h = 0.92 + r() * 0.55,
         radius = 0.35 + r() * 0.2
-      k.blob(
+      cluster(
         shade(c, 0.65 + (h - 0.92) * 0.91),
         Math.cos(a) * radius,
         h,
@@ -392,7 +447,7 @@ export function tree(k, type, seed, distant = false) {
         1.02,
       )
     }
-    k.blob(shade(c, 1.22), 0, 1.68, 0, 1.4, 1.29, 1.42)
+    cluster(shade(c, 1.22), 0, 1.68, 0, 1.4, 1.29, 1.42)
     if (distant) return
     for (let i = 0; i < 33; i++) {
       let a = (i * TAU) / 13,
@@ -401,7 +456,7 @@ export function tree(k, type, seed, distant = false) {
       let x = rad * Math.sin(a),
         z = rad * Math.cos(a),
         y = 2.17 - b * b * 1.04
-      k.blob(
+      cluster(
         shade(c, 1.35 + r() * 0.59 - b * 0.83),
         x,
         y,
@@ -411,8 +466,9 @@ export function tree(k, type, seed, distant = false) {
         0.23 + r() * 0.21,
       )
     }
+    if (fast) return
     for (let j = 0; j < 10; j++)
-      k.blob(
+      cluster(
         shade(c, 1.15 + r() * 0.4),
         r() * 1.17 - 0.61,
         1.64 + r() * 0.38,
@@ -650,7 +706,7 @@ export function fountain(k) {
 }
 export function decorations(s, scene, anims) {
   let sections = new Map(),
-    drops = new Kit(),
+    drops = new SceneryKit(),
     r = rng(513),
     groups = {},
     trees = ['pine', 'oak', 'pink'],
@@ -659,9 +715,17 @@ export function decorations(s, scene, anims) {
     const distant = Math.max(Math.abs(x), Math.abs(z)) > LIMIT
     const id = type + seed + (distant ? '_edge' : '')
     if (!groups[id]) {
-      let temp = new Kit()
+      // One set of buffers, one draw per model. A profile switch only
+      // changes the draw range. No extra objects, shaders or per-tree draws.
+      const temp = new Kit()
       tree(temp, type, seed + 20, distant)
-      groups[id] = { matrices: [], geo: temp.mesh().geometry }
+      const full = temp.indices
+      tree(temp, type, seed + 20, distant, 'normal')
+      const normal = temp.indices
+      tree(temp, type, seed + 20, distant, 'fast')
+      const geo = temp.mesh().geometry
+      geo.setDrawRange(0, full)
+      groups[id] = { matrices: [], geo, full, normal }
     }
     let m = new T.Matrix4()
       .makeRotationY(r() * TAU)
@@ -712,8 +776,8 @@ export function decorations(s, scene, anims) {
     for (let a = x - 7; a <= x + 7; a++) for (let b = z - 7; b <= z + 7; b++) coastal.add(key(a, b))
   }
   const batches = []
-  forests.set(scene, batches)
-  for (let { geo, matrices } of Object.values(groups)) {
+  forests.set(scene, { batches, detail: 'full', projection: new T.Matrix4() })
+  for (let { geo, matrices, full, normal } of Object.values(groups)) {
     for (const m of matrices)
       m.nearLake = coastal.has(key(Math.round(m.elements[12]), Math.round(m.elements[14])))
     matrices.sort((a, b) => Number(b.nearLake) - Number(a.nearLake))
@@ -728,7 +792,7 @@ export function decorations(s, scene, anims) {
     mesh.castShadow = mesh.receiveShadow = true
     geo.computeBoundingSphere()
     const all = mesh.instanceMatrix.array
-    batches.push({ mesh, all, visible: new Float32Array(all.length) })
+    batches.push({ mesh, full, normal, all, visible: new Float32Array(all.length) })
     scene.add(mesh)
   }
   let f = drops.mesh()
@@ -751,35 +815,65 @@ const projection = new T.Matrix4(),
   transform = new T.Matrix4(),
   frustum = new T.Frustum(),
   bounds = new T.Sphere()
-export function restoreTrees({ world }) {
-  const batches = forests.get(world)
-  if (!batches) return
-  for (const b of batches) {
+// Keep a single silhouette across cameras. Panning, orbiting or walking past
+// a tree never changes its detail, and the overhead maps use the same crown.
+function treeDetail(view, forest) {
+  const detail =
+    !view.camera || view.supersample || view.budget?.mode === 'full'
+      ? 'full'
+      : view.lowPower
+        ? 'fast'
+        : 'normal'
+  if (detail === forest.detail) return
+  forest.detail = detail
+  for (const { mesh, full, normal } of forest.batches) {
+    const geo = mesh.geometry
+    if (detail === 'full') geo.setDrawRange(0, full)
+    else if (detail === 'fast') geo.setDrawRange(normal, geo.index.count - normal)
+    else geo.setDrawRange(full, normal - full)
+  }
+  if (view.sceneryShadows) view.sceneryShadows.invalid = true
+}
+export function restoreTrees(view) {
+  const forest = forests.get(view.world)
+  if (!forest) return
+  treeDetail(view, forest)
+  for (const b of forest.batches) {
     const { mesh, all } = b
     if (mesh.instanceMatrix.array === all) continue
     mesh.instanceMatrix.array = all
     mesh.instanceMatrix.needsUpdate = true
+    b.version = mesh.instanceMatrix.version
     mesh.count = b.count
   }
 }
-export function optimizeTrees({ world, camera }) {
-  const batches = forests.get(world)
-  if (!batches) return
+export function optimizeTrees(view) {
+  const { world, camera } = view
+  const forest = forests.get(world)
+  if (!forest) return
+  treeDetail(view, forest)
   projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+  const moved = !forest.projection.equals(projection)
+  if (moved) forest.projection.copy(projection)
   frustum.setFromProjectionMatrix(projection)
-  for (const b of batches) {
+  for (const b of forest.batches) {
     const { mesh, all, visible } = b
-    b.count = mesh.count
-    let count = 0
-    for (let i = 0; i < b.count; i++) {
-      transform.fromArray(all, i * 16)
-      bounds.copy(mesh.geometry.boundingSphere).applyMatrix4(transform)
-      if (frustum.intersectsSphere(bounds)) transform.toArray(visible, count++ * 16)
+    // Reuse the compacted matrices until the camera moves or a reservation
+    // edit rewrites the full buffer (even when its instance count is equal).
+    if (moved || b.version !== mesh.instanceMatrix.version || b.count !== mesh.count) {
+      b.version = mesh.instanceMatrix.version
+      b.count = mesh.count
+      b.visibleCount = 0
+      for (let i = 0; i < b.count; i++) {
+        transform.fromArray(all, i * 16)
+        bounds.copy(mesh.geometry.boundingSphere).applyMatrix4(transform)
+        if (frustum.intersectsSphere(bounds)) transform.toArray(visible, b.visibleCount++ * 16)
+      }
     }
-    if (count === b.count) continue
+    if (b.visibleCount === b.count) continue
     mesh.instanceMatrix.array = visible
     mesh.instanceMatrix.needsUpdate = true
-    mesh.count = count
+    mesh.count = b.visibleCount
   }
 }
 

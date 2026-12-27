@@ -28,7 +28,18 @@ try {
     return data
   }
   await click('speed:0')
+  await click('views')
+  for (const id of ['artstyle:classic', 'detail:auto'])
+    assert(await page.locator('[data-act="' + id + '"]').evaluate((b) => b.classList.contains('on')))
+  await click('detail:full')
+  await click('artstyle:smooth')
+  await click('close')
+  const smooth = await capture('smooth-day')
+  await click('views')
+  await click('artstyle:classic')
+  await click('close')
   const day = await capture('day')
+  assert(!smooth.equals(day))
   await page.keyboard.press('l')
   const sun = await capture('sunset')
   await page.keyboard.press('l')
@@ -100,15 +111,27 @@ try {
     )
   }
   await expectSize(1600, 900)
-  await click('performance')
-  await expectSize(1280, 720)
+  await click('detail:fast')
+  const limit = await page.evaluate(() => {
+    const gl = document.querySelector('#park').getContext('webgl2')
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    return info &&
+      /swiftshader|llvmpipe|software rasterizer|microsoft basic render/i.test(
+        gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+      )
+      ? [768, 432]
+      : [1280, 720]
+  })
+  await expectSize(...limit)
   await capture('performance')
   await page.reload()
-  await expectSize(1280, 720)
+  await expectSize(...limit)
   await click('views')
-  await click('performance')
+  await click('detail:full')
   await expectSize(1600, 900)
   assert(await page.locator('[data-act=reflections]').evaluate((b) => b.classList.contains('on')))
+  await click('artstyle:smooth')
+  await click('close')
   await click('walk')
   await expectSize(1600, 900)
   await capture('smooth-walk')

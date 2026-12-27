@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Kit, T, V } from '../src/kit.js'
 import { View } from '../src/view.js'
+import { FrameBudget } from '../src/display.js'
+import { SceneryCache } from '../src/sceneryCache.js'
 import { visitorScale, colorCube, visitorColors } from '../src/visitorPalette.js'
 import { atmosphere, bakeLights } from '../src/lighting.js'
 import { Lake } from '../src/water.js'
@@ -19,6 +21,9 @@ test('moving rides refresh their shadows on every step, even after a slow frame'
   trees.userData.forest = [new T.Matrix4(), new T.Matrix4().makeTranslation(12, 0, 7)]
   const view = Object.assign(Object.create(View.prototype), {
     s: newPark(),
+    budget: new FrameBudget(),
+    canvas: { width: 1920, height: 1080 },
+    cache: new SceneryCache(),
     renderer: { shadowMap },
     world: new T.Group().add(trees),
     cam: camera,

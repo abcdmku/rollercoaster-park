@@ -1,6 +1,6 @@
 // A circuit is recorded as construction instructions. The preview, renderer,
 // collision checks and saved park all use this one path through the pieces.
-import { key, goods, ground, height, pathY, inPark, PI, TAU, clamp } from './park.js'
+import { key, goods, ground, height, pathY, inPark, PI, TAU, clamp, LIMIT } from './park.js'
 import { families, allowedPiece, stationCost, liftCost } from './families.js'
 export const vectors = [
   [1, 0],
@@ -327,7 +327,10 @@ export function validateDesign(s, net, b, trace = design(b)) {
     if (net.ports?.[k]) return 'Gate in the way'
   }
   // Compare non-neighboring samples in nearby square bins, including the closing seam.
-  const bins = new Map(),
+  // The whole footprint is inside the park at this point. Two extra cells
+  // per side cover the floored edge samples and their one-tile neighbours.
+  const stride = 2 * LIMIT + 5,
+    bins = new Map(),
     segments = trace.samples
   let walked = 0,
     dist = [0]
@@ -341,20 +344,21 @@ export function validateDesign(s, net, b, trace = design(b)) {
     const [x, h, z] = segments[i]
     if (h < -8.01) return 'Maximum depth is 8 m'
     if (h > 12.1) return 'Maximum height is 12 m'
-    let a = Math.floor(x),
-      c = Math.floor(z)
+    const bin = Math.floor(x) * stride + Math.floor(z)
     for (let dx = -1; dx <= 1; dx++)
       for (let dz = -1; dz <= 1; dz++) {
-        for (let j of bins.get(key(a + dx, c + dz)) || []) {
+        const near = bins.get(bin + dx * stride + dz)
+        if (!near) continue
+        for (let j of near) {
           let d = dist[i] - dist[j]
           if (d < 1.4 || (trace.closed && walked - d < 1.4)) continue
           let [xx, y, zz] = segments[j]
           if (Math.abs(h - y) < 1.08 && Math.hypot(x - xx, z - zz) < 0.76) return 'Track would collide'
         }
       }
-    let k = key(a, c)
-    if (!bins.has(k)) bins.set(k, [])
-    bins.get(k).push(i)
+    const bucket = bins.get(bin)
+    if (bucket) bucket.push(i)
+    else bins.set(bin, [i])
   }
   return ''
 }

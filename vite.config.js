@@ -1,10 +1,12 @@
 import { defineConfig } from 'vite'
 import { readFileSync } from 'node:fs'
+import { paletteIndices } from './src/visitorPalette.js'
 const licenses = ['three', '@fontsource/jersey-10']
   .map((dep) => readFileSync('node_modules/' + dep + '/LICENSE', 'utf8'))
   .join('\n\n')
 export default defineConfig({
   base: './',
+  define: { __PARK_SWATCHES__: JSON.stringify(Buffer.from(paletteIndices()).toString('base64')) },
   build: { assetsInlineLimit: 1000000, chunkSizeWarningLimit: 2100 },
   plugins: [
     {

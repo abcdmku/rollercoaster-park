@@ -31,27 +31,40 @@ export function visitorColors() {
   return colors
 }
 
-// Convert 5-bit RGB to the nearest swatch once, outside the render loop.
-export function colorCube() {
+// Vite precomputes the closest swatch for all 32,768 colours. Packing only
+// the indices saves three quarters of the raw texture size in the bundle.
+export function paletteIndices() {
   const colors = visitorColors()
-  const data = new Uint8Array(32 * 32 * 32 * 4)
+  const indices = new Uint8Array(32 * 32 * 32)
   for (let i = 0; i < 32768; i++) {
     const r = ((i & 31) * 255) / 31,
       g = (((i >> 5) & 31) * 255) / 31,
       b = ((i >> 10) * 255) / 31
-    let best = Infinity,
-      nearest
-    for (const c of colors) {
+    let best = Infinity
+    for (let j = 0; j < colors.length; j++) {
+      const c = colors[j]
       const dr = r - c[0],
         dg = g - c[1],
         db = b - c[2]
       const d = dr * dr * 0.3 + dg * dg * 0.49 + db * db * 0.21
       if (d < best) {
         best = d
-        nearest = c
+        indices[i] = j
       }
     }
-    data.set(nearest, i * 4)
+  }
+  return indices
+}
+
+export function colorCube() {
+  const colors = visitorColors()
+  const indices =
+    typeof __PARK_SWATCHES__ === 'string'
+      ? Uint8Array.from(atob(__PARK_SWATCHES__), (c) => c.charCodeAt(0))
+      : paletteIndices()
+  const data = new Uint8Array(indices.length * 4)
+  for (let i = 0; i < indices.length; i++) {
+    data.set(colors[indices[i]], i * 4)
     data[i * 4 + 3] = 255
   }
   return data

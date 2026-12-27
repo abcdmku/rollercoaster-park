@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { goods, weather } from './park.js'
 import { rainfall, rippleShader } from './rain.js'
-import { shadePark } from './shadows.js'
+import { lowPower, shadePark } from './shadows.js'
 
 // One small, world-aligned light field instead of hundreds of point lights.
 // RGB stores the local tint and falloff, alpha stores ground contact shade.
@@ -11,6 +11,7 @@ const pixels = new Uint8ClampedArray(size * size * 4)
 const field = new T.DataTexture(new Uint8Array(pixels.buffer), size, size)
 field.magFilter = field.minFilter = T.LinearFilter
 export const atmosphere = {
+  lowPower,
   parkLight: { value: field },
   lamps: { value: 0 },
   phase: { value: 0 },
@@ -131,6 +132,7 @@ export function lightScene(view, cut) {
   const conditions = weather(s).sky
   const rain = cut ? 0 : rainfall(s)
   const grey = conditions === 'rain' ? 0.35 + rain * 0.61 : conditions === 'cloud' ? 0.34 : 0
+  a.lowPower.value = !!view.lowPower
   a.shower.value = rain
   a.phase.value = mode
   a.parkTime.value = s.time
@@ -158,23 +160,44 @@ export function lightScene(view, cut) {
   return rain
 }
 
-export function surface(material, finish = 'paint') {
+// A discarded fragment can prevent early depth rejection even when the
+// condition is always false. Only guests fade, and the economy renderer
+// never draws a mirrored pass. Pick the variant when the budget changes.
+function updateSurface() {
+  const economy = Number(lowPower.value)
+  if (this.defines.PARK_ECONOMY === economy) return
+  this.defines.PARK_ECONOMY = economy
+  this.needsUpdate = true
+}
+
+export function surface(material, finish = 'paint', fade = false) {
+  const paint = finish === 'paint'
   material.defaultAttributeValues = { bulb: [0], guestOpacity: [1] }
-  material.customProgramCacheKey = () => finish
+  material.defines = { ...material.defines, PARK_ECONOMY: Number(lowPower.value) }
+  material.onBeforeRender = updateSurface
+  material.customProgramCacheKey = () => (fade ? finish + '-fade' : finish)
   material.onBeforeCompile = (shader) => {
     shadePark(shader)
     Object.assign(shader.uniforms, atmosphere)
-    const varyings = 'varying vec3 parkPos; varying float glowPower; varying float visitorAlpha;\n'
+    const varyings =
+      'varying vec3 parkPos;\n' +
+      (paint ? 'varying float glowPower;\n' : '') +
+      (fade ? 'varying float visitorAlpha;\n' : '')
     shader.vertexShader =
       varyings +
-      'attribute float bulb, guestOpacity;\n' +
+      (paint ? 'attribute float bulb;\n' : '') +
+      (fade ? 'attribute float guestOpacity;\n' : '') +
       shader.vertexShader.replace(
-        '#include <project_vertex>',
+        '#include <worldpos_vertex>',
         `
-      #include <project_vertex>
-      parkPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;
-      glowPower = bulb;
-      visitorAlpha=guestOpacity;`,
+      #include <worldpos_vertex>
+      #ifdef USE_SHADOWMAP
+        parkPos = worldPosition.xyz;
+      #else
+        parkPos = mvPosition.xyz * mat3(viewMatrix) + cameraPosition;
+      #endif
+      ${paint ? 'glowPower=bulb;' : ''}
+      ${fade ? 'visitorAlpha=guestOpacity;' : ''}`,
       )
     shader.fragmentShader =
       varyings +
@@ -188,36 +211,44 @@ export function surface(material, finish = 'paint') {
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `
-      if(parkPos.y<mirrorHeight) discard;
+      #if !PARK_ECONOMY
+        if(parkPos.y<mirrorHeight) discard;
+      #endif
       ${
-        finish === 'paint'
+        fade
           ? `
         if(visitorAlpha<1. && visitorAlpha<fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))) discard;
       `
           : ''
       }
-      vec4 local=texture2D(parkLight,parkPos.xz/80.+.5);
-      vec3 N=normal*mat3(viewMatrix);
-      vec3 eye=(isOrthographic?vec3(0.,0.,1.):normalize(vViewPosition))*mat3(viewMatrix);
-      float sunOnFace=clamp(dot(N,sunVector)*1.4,0.,1.);
-      float edge=1.-abs(dot(eye,N));
-      float elevation=max(0.,parkPos.y);
+      // Lambert already supplies the eye and light vectors in view space.
+      #if NUM_DIR_LIGHTS > 0
+        vec3 sunDir=directionalLights[0].direction;
+      #else
+        vec3 sunDir=mat3(viewMatrix)*sunVector;
+      #endif
+      float up=dot(normal,viewMatrix[1].xyz);
+      float sunOnFace=clamp(dot(normal,sunDir)*1.4,0.,1.);
+      float edge=1.-abs(dot(geometryViewDir,normal));
       float under=1.-smoothstep(-1.,-.14,parkPos.y);
-      vec3 reflected=reflect(-eye,N);
       vec3 color=diffuseColor.rgb;
-      float daylight=clamp(dot(reflectedLight.directDiffuse,vec3(1.4)),0.,1.);
       float fresnel=edge*edge*edge;
       ${
-        finish === 'paint'
+        paint
           ? `
         // Two widths of sheen give painted curved rails and enamel a clear highlight.
-        float h=max(0.,dot(reflected,sunVector));
-        float spec=pow(h,20.)*.10+pow(h,68.)*.22;
+        float daylight=clamp(dot(reflectedLight.directDiffuse,vec3(1.4)),0.,1.);
+        float h=max(0.,dot(reflect(-geometryViewDir,normal),sunDir));
+        float h2=h*h, h4=h2*h2, h8=h4*h4, h16=h8*h8, h32=h16*h16;
+        float spec=h4*(h16*.10+h32*h32*.22);
         outgoingLight+=sunTint*daylight*sunOnFace*spec*(.32+.68*color);
-        outgoingLight+=fresnel*max(N.y+.26,0.)*vec3(.047,.069,.085)*(.3+color);
-        float buried=under*(1.-smoothstep(8.7,9.2,-parkPos.y));
-        float warm=.46+.32*cos(parkPos.x*4.53+parkPos.z*4.53);
-        outgoingLight=mix(outgoingLight,color*(vec3(.22,.23,.36)+vec3(.8,.36,.085)*warm),buried);
+        outgoingLight+=fresnel*max(up+.26,0.)*vec3(.047,.069,.085)*(.3+color);
+        float buried=0.;
+        if(under>0.) {
+          buried=under*(1.-smoothstep(8.7,9.2,-parkPos.y));
+          float warm=.46+.32*cos((parkPos.x+parkPos.z)*4.53);
+          outgoingLight=mix(outgoingLight,color*(vec3(.22,.23,.36)+vec3(.8,.36,.085)*warm),buried);
+        }
         float power=glowPower;
         if(power>3.) power=.26+.94*smoothstep(.18,1.,cos(power*1.257-parkTime*2.2));
         power*=max(lamps,buried);
@@ -226,12 +257,13 @@ export function surface(material, finish = 'paint') {
           : finish === 'foliage'
             ? `
         // Warm translucent leaf tips and blue-green shadowed undersides.
-        outgoingLight*=mix(vec3(.61,.81,1.04),vec3(1.16,1.04,.78),smoothstep(-.4,.9,N.y));
+        outgoingLight*=mix(vec3(.61,.81,1.04),vec3(1.16,1.04,.78),smoothstep(-.4,.9,up));
         outgoingLight+=color*vec3(1.5,.95,.45)*fresnel*sunOnFace*.29*sunTint;
       `
             : `
+        vec4 local=texture2D(parkLight,parkPos.xz/80.+.5);
         outgoingLight*=1.-.48*local.a;
-        if (shower>.001 && N.y>.95 && parkPos.y>-.15 && coverHeight(parkPos.xz)<parkPos.y+.08) {
+        if (shower>.001 && up>.95 && parkPos.y>-.15 && coverHeight(parkPos.xz)<parkPos.y+.08) {
           float path=abs(step(.5,vMapUv.x)-step(.5,vMapUv.y));
           vec2 wet=floor(parkPos.xz*54.)/54.;
           float puddle=smoothstep(-.52,.3,sin(wet.x*6.2+sin(wet.y*9.))+cos(wet.y*7.1+wet.x*2.5));
@@ -242,11 +274,19 @@ export function surface(material, finish = 'paint') {
         }
       `
       }
-      vec3 spill=local.rgb*(.12+.98*exp(-elevation*.4));
-      outgoingLight+=(color+.048)*spill*lamps*1.09*(1.-under);
+      // Ground always needs the light field's contact shadows. Other daytime
+      // surfaces can omit the faint spill from dimmed lamps on slower GPUs.
+      #if PARK_ECONOMY
+      if(lamps>.016)
+      #endif
+      {
+        ${finish === 'ground' ? '' : 'vec4 local=texture2D(parkLight,parkPos.xz/80.+.5);'}
+        vec3 spill=local.rgb*(.12+.98*exp(-max(0.,parkPos.y)*.4));
+        outgoingLight+=(color+.048)*spill*lamps*1.09*(1.-under);
+      }
       #include <opaque_fragment>
       // Opaque geometry can carry the bloom mask in the unused alpha channel.
-      ${finish === 'paint' ? 'if(writeGlow)gl_FragColor.a=1.-clamp(power*1.7,0.,1.);' : ''}
+      ${paint ? 'if(writeGlow)gl_FragColor.a=1.-clamp(power*1.7,0.,1.);' : ''}
       `,
       )
   }

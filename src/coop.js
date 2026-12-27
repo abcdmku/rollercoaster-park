@@ -1,5 +1,6 @@
 import { applyEdit, makeEdit } from './edits.js'
 import { decodePark } from './save.js'
+import { goods } from './park.js'
 import { Outing } from './outing.js'
 import { gameId } from './identity.js'
 
@@ -7,6 +8,62 @@ function token(n) {
   const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   return Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => a[x % a.length]).join('')
 }
+
+// Ride meshes, animation callbacks and speed profiles all belong to the live
+// building object. Keep those bindings across validated snapshots, including
+// construction elsewhere in the park. Rebuilt tracks can keep their old ID.
+function sameBuilding(a, b) {
+  if (!a || a.type !== b.type || a.x !== b.x || a.z !== b.z || a.rot !== b.rot) return false
+  if (
+    a.color !== b.color ||
+    a.carColor !== b.carColor ||
+    a.cars !== b.cars ||
+    a.trainCount !== b.trainCount
+  )
+    return false
+  if (a.ports !== b.ports && JSON.stringify(a.ports) !== JSON.stringify(b.ports)) return false
+  if (b.type !== 'custom') return true
+  return (
+    JSON.stringify(a.blueprint ?? a.points) === JSON.stringify(b.blueprint ?? b.points) &&
+    JSON.stringify(a.stops?.map((st) => st.ports)) === JSON.stringify(b.stops?.map((st) => st.ports))
+  )
+}
+
+function replaceFields(live, incoming) {
+  // Authoritative state also removes expired flags and former passes.
+  for (const k of Object.keys(live)) if (!Object.hasOwn(incoming, k)) delete live[k]
+  return Object.assign(live, incoming)
+}
+
+function retainBuildings(current, before, { s, net }) {
+  let unchanged =
+    net.links === before.links &&
+    !Object.hasOwn(s, '__proto__') &&
+    current.objects.length === s.objects.length &&
+    JSON.stringify(current.draft) === JSON.stringify(s.draft)
+  for (const [i, b] of s.objects.entries()) {
+    const live = before.byId[b.id]
+    if (!sameBuilding(live, b) || Object.hasOwn(b, '__proto__')) {
+      unchanged = false
+      continue
+    }
+    if (current.objects[i] !== live) unchanged = false
+    // Decorative batches have no per-object animation or picking bindings.
+    if (goods[b.type].group === 'scenery') continue
+    s.objects[i] = net.byId[b.id] = replaceFields(live, b)
+    // Secondary stops are already shared by live.stops and both station maps.
+    for (const map of [net.approaches, net.queuesBack]) {
+      if (!map.has(b)) continue
+      map.set(live, map.get(b))
+      map.delete(b)
+    }
+  }
+  for (const index of [net.occupied, net.below, net.ports, net.rides, net.places]) {
+    for (const k of Object.keys(index)) index[k] = net.byId[index[k].id]
+  }
+  return unchanged
+}
+
 export class Coop {
   constructor(hooks) {
     this.h = hooks
@@ -123,7 +180,7 @@ export class Coop {
         k: 'state',
         revision: this.revision,
         speed: this.h.speed(),
-        park: JSON.stringify(this.h.park()),
+        park: extra.park ?? JSON.stringify(this.h.park()),
         receipts: extra.to ? [] : this.receipts.splice(0),
         ...extra,
       })
@@ -152,6 +209,14 @@ export class Coop {
     this.history = [...this.history, { name, text }].slice(-6)
     this.h.update()
     this.h.note(name + ' · ' + text)
+  }
+  replace(saved, speed, options) {
+    const before = !options.first && this.h.network?.()
+    const unchanged = before && retainBuildings(this.h.park(), before, saved)
+    const correction = !!(options.correction && unchanged)
+    // The renderer and its cached scenery still reference this park on clock updates.
+    if (correction) saved.s = replaceFields(this.h.park(), saved.s)
+    this.h.replace(saved, speed, { ...options, correction })
   }
   receive(m) {
     if (!this.code || m.from === this.id || (m.to && m.to !== this.id)) return
@@ -208,8 +273,8 @@ export class Coop {
       if (m.k === 'edit') {
         try {
           if (m.revision !== this.revision) throw Error()
-          const saved = applyEdit(this.h.park(), m.edit)
-          this.h.replace(saved, this.h.speed(), {})
+          const saved = applyEdit(this.h.park(), m.edit, this.h.network?.())
+          this.replace(saved, this.h.speed(), {})
           this.revision++
           this.sync({ author: peer.id, remap: saved.remap })
         } catch {
@@ -245,9 +310,10 @@ export class Coop {
       try {
         const first = !this.ready
         const correction = this.ready && !m.rejected && m.revision === this.revision
-        const saved = decodePark(m.park)
+        const previous = !first && { s: this.h.park(), net: this.h.network?.() }
+        const saved = decodePark(m.park, previous)
         if (m.visitor === this.id) this.visitPending = false
-        this.h.replace(saved, m.speed, { first, correction, own, remap: own ? m.remap : null })
+        this.replace(saved, m.speed, { first, correction, own, remap: own ? m.remap : null })
         if (!first && Array.isArray(m.receipts))
           for (const receipt of m.receipts) this.h.receipt?.(receipt)
         this.ready = true
@@ -278,16 +344,16 @@ export class Coop {
     if (!this.ready || this.code !== code) return
     const changed = JSON.stringify(this.h.park())
     if (old === changed) {
-      if (speed !== this.h.speed() && this.host) this.sync()
+      if (speed !== this.h.speed() && this.host) this.sync({ park: changed })
       return
     }
     if (this.host) {
       this.revision++
-      this.sync()
+      this.sync({ park: changed })
       return
     }
     if (this.pending) {
-      this.h.replace(decodePark(old), speed, { own: true })
+      this.replace(decodePark(old), speed, { own: true })
       throw Error('Waiting for the host. Try the last step again.')
     }
     this.pending = true

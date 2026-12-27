@@ -138,14 +138,30 @@ export function pointer(k, x, y, z, dir) {
   }
   k.at()
 }
-export function drawDraft(view, b, next, active, invalid = false, focus = -1) {
-  view.treesDirty = true
-  view.cameraChanged = true
+export function drawDraft(view, b, next, active, invalid = false, focus = -1, trace) {
+  // Only an actual edit can change which trees are under a construction site.
+  // Moving the pointer used to force a full static shadow pass on every tile.
+  const reservations = view.s.draft?.reserved
+  if (view.draftWorld !== view.world || view.draftReservations !== reservations) {
+    view.draftWorld = view.world
+    view.draftReservations = reservations
+    view.treesDirty = true
+  }
+  // The unbuilt layout moves as a unit. Terrain and clearance are still tested
+  // at each new location, including transitions into and out of error red.
+  const preview = b && active && !next && focus < 0
+  const shape = preview && JSON.stringify([b.family, b.dir, b.size, b.depth, b.pieces, invalid])
+  const prior = view.site?.userData.preview
+  if (preview && prior?.shape === shape) {
+    view.site.position.set(b.x - prior.x, b.base - prior.base, b.z - prior.z)
+    view.dirty = true
+    return
+  }
   view.clear(view.site)
   view.site = null
   if (!b) return
-  let trace = design(b),
-    k = new Kit(),
+  trace ??= design(b)
+  let k = new Kit(),
     base = b.base
   const paint = invalid ? red : families[trace.family].color
   platform(k, b, paint, b.x, b.z, base + trace.start.h)
@@ -175,6 +191,7 @@ export function drawDraft(view, b, next, active, invalid = false, focus = -1) {
     if (!trace.closed) k.cyl(0xafff2d, start.x, base + start.h + 1.18, start.z, 0.173, 0.212, 0, 6, PI)
   }
   view.site = k.mesh()
+  if (preview) view.site.userData.preview = { shape, x: b.x, base, z: b.z }
   view.site.castShadow = false
   view.scene.add(view.site)
   view.dirty = true
@@ -206,43 +223,60 @@ export function drawGrid(view, on) {
   view.world.add(view.grid)
   view.dirty = true
 }
-export function highlight(view, tiles, ok, model) {
-  view.clear(view.guide)
-  let guide = (view.guide = new T.Group()),
-    outline = new Kit(),
-    fill = new Kit()
-  for (let [x, z] of tiles) {
-    let h = pathY(view.s, x, z) + 0.129
-    let color = ok ? 0xfff761 : 0xff3434
-    fill.box(color, x, h, z, 0.946, 0.03, 0.946)
-    for (let f of [-0.47, 0.47]) {
-      outline.box(color, x + f, h, z, 0.048, 0.05, 0.988)
-      outline.box(color, x, h, z + f, 0.988, 0.05, 0.048)
-    }
+function tileGuide(capacity) {
+  const guide = new T.Group(),
+    outline = new Kit()
+  for (const f of [-0.47, 0.47]) {
+    outline.box(white, f, 0, 0, 0.048, 0.05, 0.988)
+    outline.box(white, 0, 0, f, 0.988, 0.05, 0.048)
   }
-  for (let [k, opacity] of [
-    [outline, 1],
-    [fill, 0.21],
+  for (const [geo, opacity] of [
+    [outline.mesh().geometry, 1],
+    [new T.BoxGeometry(0.946, 0.03, 0.946), 0.21],
   ]) {
-    let m = new T.MeshBasicMaterial({
-      vertexColors: true,
+    const m = new T.MeshBasicMaterial({
       transparent: true,
       opacity,
       depthTest: false,
       depthWrite: false,
     })
     m.userData.temp = true
-    let mesh = k.mesh(m)
-    mesh.castShadow = false
+    const mesh = new T.InstancedMesh(geo, m, capacity)
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    mesh.frustumCulled = false
     mesh.renderOrder = 7
     guide.add(mesh)
+  }
+  return guide
+}
+export function highlight(view, tiles, ok, model) {
+  // A dragged path or terrain brush changes only tile positions and tint.
+  let guide = view.guide
+  if (!guide || tiles.length > guide.children[0].instanceMatrix.count) {
+    view.clear(guide)
+    view.guide = guide = tileGuide(T.MathUtils.ceilPowerOfTwo(Math.max(8, tiles.length)))
+    view.scene.add(guide)
+  } else if (guide.children[2]) {
+    const old = guide.children[2]
+    guide.remove(old)
+    view.clear(old)
+  }
+  const matrix = new T.Matrix4()
+  for (let i = 0; i < tiles.length; i++) {
+    const [x, z] = tiles[i]
+    matrix.makeTranslation(x, pathY(view.s, x, z) + 0.129, z)
+    for (const mesh of guide.children) mesh.setMatrixAt(i, matrix)
+  }
+  for (const mesh of guide.children) {
+    mesh.material.color.setHex(ok ? 0xfff761 : 0xff3434)
+    mesh.count = tiles.length
+    mesh.instanceMatrix.needsUpdate = true
   }
   if (model) {
     let mesh = model.mesh()
     mesh.castShadow = false
     guide.add(mesh)
   }
-  view.scene.add(guide)
   view.dirty = true
 }
 export function trestle(k, x, z, deck, color, groundY, s) {

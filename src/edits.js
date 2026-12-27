@@ -59,8 +59,10 @@ export function makeEdit(before, after) {
     entry: equal(before.log, after.log) ? null : after.log[0],
   }
 }
-export function applyEdit(park, edit) {
-  const next = structuredClone(park)
+export function applyEdit(park, edit, net) {
+  // Only replace changed entries here. The final validation round-trip
+  // already materializes a completely independent park, including guests.
+  const next = { ...park }
   for (const k of fields) if (Object.hasOwn(edit.fields, k)) next[k] = edit.fields[k]
   money.forEach((k, i) => {
     if (!Number.isFinite(edit.amounts[i])) conflict()
@@ -72,6 +74,7 @@ export function applyEdit(park, edit) {
     ['objects', edit.objects],
     ['people', edit.staff],
   ]) {
+    if (Array.isArray(edits) && !edits.length) continue
     const data = record(next[target])
     for (const { id, add, remove, changes } of edits) {
       if (add) {
@@ -81,7 +84,8 @@ export function applyEdit(park, edit) {
         if (
           data.has(key) ||
           next.people.some((p) => p.id === key) ||
-          next.objects.some((o) => o.id === key)
+          next.objects.some((o) => o.id === key) ||
+          next.passes?.some((p) => p.id === key)
         ) {
           key = next.next++
           remap.push([add.id, key])
@@ -98,5 +102,5 @@ export function applyEdit(park, edit) {
     next[target] = Array.from(data.values())
   }
   if (edit.entry) next.log = [edit.entry, ...next.log].slice(0, 40)
-  return { ...decodePark(JSON.stringify(next)), remap }
+  return { ...decodePark(JSON.stringify(next), { s: park, net }), remap }
 }

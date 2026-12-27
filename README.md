@@ -48,13 +48,13 @@ Use **V** to switch between the isometric building view and a perspective camera
 
 The camera and sun/moon buttons sit beside the calendar on wider screens. **Red flag → View options** has the same controls on small screens. Your lighting and camera are local to this session. They do not affect the simulation or other players. Cutaway uses bright lighting so the underground layout stays legible.
 
-Desktop play starts with smooth shading at the window's resolution, up to a 2560 × 1440 pixel budget. **View options → Pixel shading** restores the 256-colour look for walks, guest following and ride cameras. Small touchscreens start with pixel shading enabled. The controls stay at screen resolution either way.
+Desktop play starts in **Classic**. Inked edges, fine ordered dithering and a limited paint palette give the park its pixel texture while keeping small details visible. Open the eye menu and choose **Art style** to switch to **Smooth** for softer gradients or **Pixels** for chunky 256-colour first-person views. Small touchscreens start in Pixels. Your controls always stay at screen resolution.
 
 For a night tour, try **Signal Bay**. Watch the lighthouse beam cross the water, follow the steam trains or board the Sky Wheel. Pause to compare the same view under all three skies.
 
 **Ride income and costs.** Green numbers rise over a ride when guests pay to board. Guests boarding together share a total. Shop numbers show the sale after stock costs. Red numbers show costs, including construction, servicing and each open attraction's daily share of monthly upkeep. The park rounds the combined daily bill once. These amounts stay hidden in first person, on rides and in unlimited-funds parks. Toggle **Show ride income and costs** in **View options** to hide them on the map too.
 
-If the game runs slowly, choose **View options → Performance mode**. It limits the 3D view to a 1280 × 720 pixel budget, reduces shadow detail and skips reflections, antialiasing and glow. In normal mode you can switch **Water reflections** off separately. The game remembers these choices and your pixel shading preference on this device.
+**View options → Performance** works independently of art style. **Auto** starts at up to 2560 × 1440 on desktop GPUs, reduces detail when frames run slow and restores it after a sustained recovery. Software rendering starts with a 768 × 432 pixel budget. **Fast** limits the 3D view to 1280 × 720 or less, keeps fixed scenery shadows and skips reflections, antialiasing and glow. **Full detail** locks in the highest budget and full tree models. You can turn off **Water reflections** separately. The game remembers your choices on this device.
 
 ## Run the railway at Signal Bay
 
@@ -156,7 +156,7 @@ Guests pick a nearby station with space in its queue, pay when they board and ge
 
 ## Manage the park
 
-Click the balance for finances, the guest count to inspect visitors or the star to see the park objective. Use the red flag for park management, saves, sound and controls. Click the eye on the top toolbar for grid and pixel shading options on larger screens.
+Click the balance for finances, the guest count to inspect visitors or the star to see the park objective. Use the red flag for park management, saves, sound and controls. Click the eye on the top toolbar for the grid, art style and performance options.
 
 - **Rollercoaster Park** challenges you to reach 400 guests and a 4.5 star rating by the end of year one.
 - **Lakewood** starts small. Earn $20,000 in sales by the end of year one.
@@ -220,7 +220,9 @@ Use **Export file** to keep an independent copy or move a park between browsers.
 
 Install dependencies with `npm ci`, then run `npm run dev`. Use `npm run build` to create a static site and the self-contained HTML file. Run `npm test` for simulation, construction, walking and save checks. To run the browser checks, install Chromium with `npx playwright install chromium` and run `npm run playtest`.
 
-After a build, `npm run benchmark` measures frame times, draw calls and triangles for a 1920 × 1080 park overview, a pan and a walking view in Chromium. Use `npm run benchmark -- --low-power` to test Performance mode. Compare runs on the same machine with other graphics applications idle.
+After a build, `npm run benchmark` measures frame times, draw calls and triangles for a 1920 × 1080 park overview, a pan and a walking view in Chromium. Use `npm run benchmark -- --low-power` for Fast mode or `npm run benchmark -- --software` for a synchronized SwiftShader test. Compare runs on the same machine with other graphics applications idle. Run `node checks/simulation.js` to measure simulation CPU time separately.
+
+The construction windows use a pre-rendered thumbnail sheet. Run `node scripts/catalogue.mjs` after changing catalogue entries or their models and include the regenerated `src/catalogue.png` with the change.
 
 Every push to `main` runs the tests, builds the app and publishes `dist` to GitHub Pages. The WebSocket server runs separately. To check the deployed game, run `node checks/weather.js https://abcdmku.github.io/rollercoaster-park/` and `node checks/riders.js https://abcdmku.github.io/rollercoaster-park/`.
 

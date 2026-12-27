@@ -527,10 +527,23 @@ input,
   text-overflow: ellipsis;
 }
 .model {
+  display: inline-flex;
+  justify-content: center;
+  pointer-events: none;
+  image-rendering: pixelated;
   height: 76px;
   max-width: 100%;
   width: 112px;
   filter: drop-shadow(1px 1px #3e371f6b);
+}
+.model::before {
+  content: '';
+  height: 100%;
+  aspect-ratio: 112 / 78;
+  background: url('./catalogue.png') var(--tile) / var(--sheet) no-repeat;
+}
+.key.on .model {
+  transform: translate(1px, 1px);
 }
 .catalognote {
   line-height: 1.4;

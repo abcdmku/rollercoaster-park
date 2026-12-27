@@ -18,6 +18,42 @@ import {
   notice,
 } from './park.js'
 
+// Score overlapping construction sites from one small grid. Preserve the
+// original scan order for equal scores, then validate only as far as needed.
+export function nearestPlot(s, net, cx, cz, rotation, blueprintAt) {
+  const reach = 26,
+    margin = reach + 10,
+    stride = margin * 2 + 1
+  const terrain = new Uint8Array(stride * stride)
+  const objects = new Float64Array(stride * stride)
+  const index = (x, z) => (x + margin) * stride + z + margin
+  for (let x = -margin; x <= margin; x++)
+    for (let z = -margin; z <= margin; z++) {
+      const k = key(x, z),
+        i = index(x, z)
+      if (!inPark(x, z) || s.paths[k] || ground(s, x, z).kind === 'water') terrain[i] = 2
+      const b = net.occupied[k]
+      if (b) objects[i] = goods[b.type].group === 'scenery' ? 0.36 : 3
+    }
+  const [dx, dz] = vectors[rotation]
+  const offsets = []
+  for (let i = -3; i <= 10; i++)
+    for (let j = -6; j <= 6; j++) offsets.push((dx * i - dz * j) * stride + dz * i + dx * j)
+  const plots = []
+  for (let x = -reach; x <= reach; x++)
+    for (let z = -reach; z <= reach; z++) {
+      let score = Math.hypot(x - cx, z - cz)
+      const origin = index(x, z)
+      for (const offset of offsets) {
+        score += terrain[origin + offset]
+        score += objects[origin + offset]
+      }
+      plots.push({ x, z, score })
+    }
+  plots.sort((a, b) => a.score - b.score)
+  for (const { x, z } of plots) if (!validateDesign(s, net, blueprintAt(x, z))) return { x, z }
+}
+
 export function changeDraft(s, net, next) {
   const current = s.draft ? design(s.draft).cost : 0
   const draft = next || s.draft

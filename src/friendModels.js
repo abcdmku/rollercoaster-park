@@ -161,7 +161,7 @@ export class FriendModels {
           ? (cam.top - cam.bottom) / cam.zoom
           : Math.min(14, dist) * 2 * Math.tan((cam.fov * Math.PI) / 360)
         const h =
-          scale * ((walker || view.riding) && !view.noInk ? 17 / view.canvas.height : 25 / view.h)
+          scale * ((walker || view.riding) && view.finish === 'pixel' ? 17 / view.canvas.height : 25 / view.h)
         label.scale.set(h * label.userData.ratio, h, 1)
       }
       for (let i = 0; i < 2; i++) {

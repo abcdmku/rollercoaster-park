@@ -32,6 +32,8 @@ export function palettePass(renderer, supersample = false) {
     scale: { value: 1 },
     clip: { value: new T.Vector2() },
     perspective: { value: false },
+    classic: { value: true },
+    bloom: { value: false },
     ink: { value: true },
     indexed: { value: false },
     swatches: { value: null },
@@ -63,16 +65,17 @@ export function palettePass(renderer, supersample = false) {
     uniform sampler2D image, zMap, halo, previous;
     uniform vec2 pixel,clip;
     uniform float scale,lamps,boarding;
-    uniform bool perspective,ink,indexed,lowPower;
+    uniform bool perspective,ink,indexed,classic,lowPower,bloom;
     uniform highp sampler3D swatches;
     vec3 nearestColor(vec3 c){
       return texture(swatches,(clamp(c,0.,1.)*31.+.5)/32.).rgb;
     }
     // 4x4 ordered dots stay locked to the same pixels as the silhouettes.
     float bayer(vec2 p){
-      const float dots[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
-      ivec2 cell=ivec2(mod(floor(p),4.));
-      return (dots[cell.x+4*cell.y]+.5)/16.;
+      ivec2 cell=ivec2(p);
+      int a=cell.x^cell.y, b=cell.y;
+      int n=((a&1)<<3)|((b&1)<<2)|(a&2)|((b&2)>>1);
+      return (float(n)+.5)/16.;
     }
     vec3 retroColor(vec3 c,vec2 p){
       float lum=dot(c,vec3(.30,.49,.21));
@@ -88,6 +91,19 @@ export function palettePass(renderer, supersample = false) {
       return bayer(p)<share ? b : a;
     }
     float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711,.005837))));}
+    // Keep the full silhouette and grain at output resolution. The hand-picked
+    // ramps bind neighbouring shades without flattening all the lighting.
+    vec3 classicColor(vec3 c,vec2 p){
+      float l=dot(c,vec3(.30,.55,.15));
+      c=(mix(vec3(l),c,1.12)-.46)*1.08+.46;
+      c+=mix(vec3(.007,.016,.056),vec3(.04,.023,-.018),l);
+      float dots=bayer(p)-.5;
+      float leaves=smoothstep(.03,.17,c.g-max(c.r,c.b)*.90);
+      c+=(hash(p)-.5)*(.027+.062*leaves);
+      vec3 paint=nearestColor(c+dots*.052);
+      c=mix(c,paint,.46);
+      return floor(clamp(c,0.,1.)*23.+.5+dots*.78)/23.;
+    }
     float depthAt(vec2 uv){
       float z=texture2D(zMap,uv).r;
       if(perspective)return clip.x*clip.y/(clip.y-z*(clip.y-clip.x));
@@ -110,6 +126,7 @@ export function palettePass(renderer, supersample = false) {
       float unit=perspective?scale/max(.035,z):scale;
       float glow=1.-source.a;
       if(z<clip.y*.995){
+        if(!lowPower){
         float r=clamp(unit*.235,2.,11.);
         vec2 span=pixel*r;
         float stepZ=r/unit;
@@ -120,6 +137,7 @@ export function palettePass(renderer, supersample = false) {
           occ*=1.7;
         #endif
         c*=1.-vec3(.093,.084,.068)*min(occ,3.25)*(1.-glow);
+        }
         if(ink){
           vec4 nearZ=vec4(depthAt(uv+vec2(pixel.x,0.)),depthAt(uv-vec2(pixel.x,0.)),
                       depthAt(uv+vec2(0.,pixel.y)),depthAt(uv-vec2(0.,pixel.y)));
@@ -150,7 +168,7 @@ export function palettePass(renderer, supersample = false) {
       #else
         vec3 c=shadePixel(tex);
       #endif
-      if(!lowPower&&(lamps>.05||perspective)){
+      if(bloom){
         vec3 light=glowAt(vec2(0.))*.25;
         #ifdef SUPERSAMPLE
         for(int i=0;i<8;i++){
@@ -168,7 +186,9 @@ export function palettePass(renderer, supersample = false) {
       }
       c=pow(max(vec3(0.),c),vec3(.463));
       c=c*vec3(1.023,1.,.985)+vec3(-.012,-.007,.006);
-      if(indexed){
+      if(classic){
+        c=classicColor(c,p);
+      }else if(indexed){
         c=retroColor(c,p);
       }else if(ink){
         float dither=mod(floor(p.x)+floor(p.y),2.)-.5;
@@ -188,7 +208,7 @@ export function palettePass(renderer, supersample = false) {
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), material)
   screen.add(quad)
   let frozen
-  const draw = (scene, cam, { ink, firstPerson, lowPower, boarding }) => {
+  const draw = (scene, cam, { finish, firstPerson, lowPower, multisample, cache, boarding }) => {
     if (frozen && boarding === 1) {
       frozen.dispose()
       frozen = null
@@ -196,7 +216,10 @@ export function palettePass(renderer, supersample = false) {
     }
     uniforms.boarding.value = boarding
     uniforms.lowPower.value = lowPower
-    uniforms.indexed.value = firstPerson && ink
+    const ink = finish !== 'smooth'
+    uniforms.indexed.value = firstPerson && finish === 'pixel'
+    uniforms.classic.value = finish === 'classic'
+    uniforms.bloom.value = !lowPower && (uniforms.lamps.value > 0.05 || cam.position.y < 0)
     if (ink && !uniforms.swatches.value) {
       const map = new T.Data3DTexture(colorCube(), 32, 32, 32)
       map.minFilter = map.magFilter = T.NearestFilter
@@ -205,7 +228,7 @@ export function palettePass(renderer, supersample = false) {
     }
     renderer.getDrawingBufferSize(size)
     const factor = supersample ? 2 : 1
-    const samples = lowPower ? 0 : Math.min(4, renderer.capabilities.maxSamples)
+    const samples = multisample ? Math.min(4, renderer.capabilities.maxSamples) : 0
     if (target.samples !== samples) {
       target.dispose()
       target.samples = samples
@@ -223,9 +246,10 @@ export function palettePass(renderer, supersample = false) {
       : size.x * cam.projectionMatrix.elements[0] * 0.5
     renderer.setRenderTarget(target)
     atmosphere.writeGlow.value = true
-    renderer.render(scene, cam)
+    if (cache) cache.draw(renderer, scene, cam, target)
+    else renderer.render(scene, cam)
     atmosphere.writeGlow.value = false
-    if (!lowPower && (uniforms.lamps.value > 0.05 || cam.isPerspectiveCamera)) {
+    if (uniforms.bloom.value) {
       renderer.setRenderTarget(glow)
       quad.material = prefilter
       renderer.render(screen, camera)

@@ -10,7 +10,6 @@ import {
   queueApproach,
   queueEntry,
   ratings,
-  patrons,
   unload,
 } from './operations.js'
 import {
@@ -189,7 +188,7 @@ const names =
 export function person(s, job, at = [0, 20], random = Math.random) {
   let r = random,
     seed = Math.floor(r() * 100000)
-  let p = {
+  const p = restorePerson({
     id: s.next++,
     job,
     seed,
@@ -210,9 +209,35 @@ export function person(s, job, at = [0, 20], random = Math.random) {
     wallet: 45 + (seed % 56),
     nausea: 0,
     balloon: r() < 0.063 && !job,
-  }
+  })
   s.people.push(p)
   return p
+}
+// Keep frequently used movement and queue fields in the same slots for new
+// and loaded guests. Inactive fields remain absent from JSON park saves.
+export function restorePerson(p) {
+  return {
+    target: undefined,
+    board: undefined,
+    approach: undefined,
+    thought: undefined,
+    queuing: undefined,
+    joined: undefined,
+    position: undefined,
+    line: undefined,
+    lineDistance: undefined,
+    lineMoving: undefined,
+    wait: undefined,
+    last: undefined,
+    served: undefined,
+    seated: undefined,
+    train: undefined,
+    resting: undefined,
+    leaving: undefined,
+    gone: undefined,
+    souvenir: undefined,
+    ...p,
+  }
 }
 export function newPark(mode = 'pine') {
   if (mode === 'pier') return pier()
@@ -485,17 +510,11 @@ export function newPark(mode = 'pine') {
   return s
 }
 
-export function connect(s) {
+function connectPaths(s) {
   const links = {},
-    occupied = {},
-    below = {},
-    ports = {},
     queue = [[0, 20]],
     tiles = [],
-    tileIndex = {},
-    walk = [],
-    places = [],
-    byId = {}
+    tileIndex = {}
   for (let i = 0; i < queue.length; i++) {
     let [x, z] = queue[i],
       k = key(x, z)
@@ -504,8 +523,19 @@ export function connect(s) {
     tiles.push(queue[i])
     links[k] = near(x, z).filter((c) => pathLink(s, x, z, ...c))
     for (let c of links[k]) if (!links[key(...c)]) queue.push(c)
-    if (z < 20) walk.push([x, z])
   }
+  return { links, tiles, tileIndex }
+}
+
+// A verified correction with unchanged paths, land and decks can reuse the
+// path graph. Station access and queue footprints still depend on the rides.
+export function connect(s, previous) {
+  const { links, tiles, tileIndex, edges } = previous || connectPaths(s)
+  const occupied = {},
+    below = {},
+    ports = {},
+    places = [],
+    byId = {}
   for (let b of s.objects) {
     let g = goods[b.type],
       spots = cells(b)
@@ -539,12 +569,14 @@ export function connect(s) {
       if (active(b)) places.push(b)
     }
   }
-  const net = { links, occupied, below, ports, walk, places, byId, tiles, tileIndex, trees: new Map() }
+  const net = { links, occupied, below, ports, places, byId, tiles, tileIndex, edges }
   compileLines(s, net, goods)
   // Leave the painted lines clear of idle visitors, including on opening day.
   net.inLine = new Uint8Array(tiles.length)
   for (const trail of net.lines.values()) for (const c of trail) net.inLine[tileIndex[key(...c)]] = 1
-  net.walk = walk.filter((c) => !net.inLine[tileIndex[key(...c)]])
+  net.trees =
+    previous && net.inLine.every((v, i) => v === previous.inLine[i]) ? previous.trees : new Map()
+  net.walk = tiles.filter((c, i) => c[1] < 20 && !net.inLine[i])
   if (!net.walk.length) net.walk.push([0, 20])
   for (let p of s.people) {
     if (!links[key(p.x, p.z)]) {
@@ -615,7 +647,7 @@ export function plan(s, p, net, r = Math.random) {
     return
   }
   let to
-  delete p.approach
+  p.approach = undefined
   p.target = 0
   p.board = 0
   if (p.job) {
@@ -765,7 +797,12 @@ export function upkeep(s, show = false) {
   }
   return total
 }
-export const visitors = (s, b) => patrons(s).filter((p) => p.target === b.id && p.wait > 0).length
+export function visitors(s, b) {
+  let n = 0
+  for (const p of s.people) if (p.target === b.id && p.wait > 0) n++
+  if (s.passes) for (const p of s.passes) if (p.target === b.id && p.wait > 0) n++
+  return n
+}
 export function admit(s, p, b, g) {
   const charge = priceFor(b, p)
   p.last = b.id
@@ -881,7 +918,7 @@ function arrive(s, p, net) {
     }
   }
   p.seated = false
-  delete p.train
+  p.train = undefined
   p.queuing = false
   plan(s, p, net)
 }

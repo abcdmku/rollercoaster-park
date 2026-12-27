@@ -1,8 +1,10 @@
 import { T, V, Kit } from './kit.js'
 import { retainScenery, buildScenery, disc, restoreTrees, optimizeTrees } from './world.js'
-import { attractions, retainAttractions } from './rides.js'
+import { attractions, retainAttractions, updateAttractionDetail } from './rides.js'
 import { invalidateMap } from './guideMap.js'
 import { palettePass } from './palette.js'
+import { FrameBudget, pixelBudget, softwareRenderer } from './display.js'
+import { SceneryCache } from './sceneryCache.js'
 import { visitorScale } from './visitorPalette.js'
 import { atmosphere, bakeLights, lightScene } from './lighting.js'
 import { SceneryShadows } from './shadows.js'
@@ -21,8 +23,8 @@ export class View {
   constructor(canvas, s, { supersample = false, pixelScale } = {}) {
     this.pixelScale = pixelScale
     this.supersample = supersample
-    this.noInk = !pixelScale && !window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches
-    this.lowPower = false
+    const touch = window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches
+    this.finish = pixelScale || touch ? 'pixel' : 'classic'
     this.canvas = canvas
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -30,7 +32,10 @@ export class View {
       alpha: false,
       powerPreference: 'high-performance',
     })
+    this.budget = new FrameBudget(!supersample && softwareRenderer(this.renderer))
+    if (supersample) this.budget.select('full')
     this.palette = palettePass(this.renderer, supersample)
+    this.cache = new SceneryCache()
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.shadowMap.autoUpdate = false
@@ -100,13 +105,16 @@ export class View {
     this.walkCam.updateProjectionMatrix()
     this.cameraUpdate()
   }
+  get lowPower() {
+    return this.budget.tier >= 2
+  }
   setPixelSize(firstPerson) {
-    const pixelWalk = firstPerson && !this.noInk
-    const limit = this.lowPower ? 1280 * 720 : 2560 * 1440
+    const pixelWalk = firstPerson && this.finish === 'pixel'
+    const limit = pixelBudget(this.budget.tier)
     const factor = pixelWalk
       ? 1 / (this.pixelScale ?? visitorScale(this.w, this.h))
       : Math.min(1, Math.sqrt(limit / (this.w * this.h)))
-    const rendering = this.noInk ? 'auto' : 'pixelated'
+    const rendering = this.finish === 'pixel' ? 'pixelated' : 'auto'
     if (this.canvas.style.imageRendering !== rendering) this.canvas.style.imageRendering = rendering
     const w = Math.max(1, Math.round(this.w * factor)),
       h = Math.max(1, Math.round(this.h * factor))
@@ -216,6 +224,7 @@ export class View {
     this.lake = buildScenery(s, this.world, this.anims, scenery)
     attractions(s, this.world, this.anims, this.trains, retained)
     this.sceneryShadows.prepare(this.world)
+    this.cache.prepare(this)
     this.scene.add(this.world)
     drawDraft(this, s.draft, null, false)
     this.renderer.shadowMap.needsUpdate = true
@@ -307,6 +316,9 @@ export class View {
     for (let f of this.anims) f(s.time, dt)
     const walker = !seat && this.walk
     const firstPerson = !!(walker || seat)
+    const tier = this.budget.tier
+    if (!this.supersample) this.budget.observe(now, dt > 0 && !globalThis.document?.hidden)
+    if (this.budget.tier !== tier) this.cameraChanged = true
     this.setPixelSize(firstPerson)
     if (walker) walker.floor = walkHeight(s, walker)
     if (this.site) this.site.visible = !firstPerson
@@ -369,9 +381,10 @@ export class View {
       observer,
       this.friends?.length,
       this.camera,
-      this.h,
+      this.canvas.height,
       cut || !this.world.visible,
       this.reflections && !this.lowPower ? this.lake?.userData.level : undefined,
+      this.lowPower,
     )
     if (!party) this.players.draw(this, observer, party, cut)
     this.sky.visible =
@@ -394,19 +407,23 @@ export class View {
     restoreTrees(this)
     if (this.treesDirty) {
       this.updateTrees()
+      this.cache.valid = false
       if (this.sceneryShadows) this.sceneryShadows.invalid = true
       this.renderer.shadowMap.needsUpdate = true
     }
     this.sceneryShadows?.update(this, cut)
+    updateAttractionDetail(this)
     atmosphere.roofs.value = this.rain.update(this, shower, reduced)
     this.water.update(this, moved || this.renderer.shadowMap.needsUpdate)
     optimizeTrees(this)
-    if (dt && !cut) this.renderer.shadowMap.needsUpdate = true
+    if (dt && !cut && !this.lowPower) this.renderer.shadowMap.needsUpdate = true
     this.prevRide = this.riding
     this.palette(this.scene, this.camera, {
-      ink: !this.noInk,
+      finish: this.finish,
       firstPerson,
       lowPower: this.lowPower,
+      multisample: this.budget.tier === 0,
+      cache: this.cache.use(this, cut) ? this.cache : null,
       boarding,
     })
   }

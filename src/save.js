@@ -1,4 +1,15 @@
-import { goods, jobs, scenarios, isPath, inPark, cells, connect, key, LIMIT } from './park.js'
+import {
+  goods,
+  jobs,
+  scenarios,
+  isPath,
+  inPark,
+  cells,
+  connect,
+  key,
+  LIMIT,
+  restorePerson,
+} from './park.js'
 import { design, report, validateDesign, belowMap, stationIssue } from './track.js'
 import { trainLimit, count, vehicles, validSeparation, stationHeight } from './blocks.js'
 import { gateChoices } from './build.js'
@@ -6,8 +17,16 @@ import { newLab, projects, campaigns, objectives } from './management.js'
 import { trackPlan } from './coaster.js'
 import { parkName } from './identity.js'
 
+// These lists are all literals in the validator. Split each once rather than
+// allocating a new array for every building and visitor in every snapshot.
+const fieldLists = new Map()
+function fieldNames(keys) {
+  if (!fieldLists.has(keys)) fieldLists.set(keys, keys.split(' '))
+  return fieldLists.get(keys)
+}
+
 // Reject invalid files before replacing the active simulation or passing data to the renderer.
-export function decodePark(raw) {
+export function decodePark(raw, previous) {
   const fail = () => {
     throw Error('Invalid park file')
   }
@@ -17,13 +36,22 @@ export function decodePark(raw) {
   const num = (n) => Number.isFinite(n) && Math.abs(n) < 1e12
   const id = (n) => Number.isSafeInteger(n) && n > 0
   const text = (n) => typeof n === 'string' && n.length <= 240
-  const coords = (c) => Array.isArray(c) && c.length === 2 && c.every(Number.isInteger) && inPark(...c)
+  const validTile = (x, z) => Number.isInteger(x) && Number.isInteger(z) && inPark(x, z)
+  const coords = (c) => Array.isArray(c) && c.length === 2 && validTile(c[0], c[1])
   const tile = (k) => {
-    let c = k.split(',').map(Number)
-    return coords(c) && key(...c) === k
+    const comma = k.indexOf(',')
+    const x = Number(k.slice(0, comma)),
+      z = Number(k.slice(comma + 1))
+    return validTile(x, z) && key(x, z) === k
   }
-  const fields = (obj, keys) => keys.split(' ').every((k) => num(obj[k]))
-  const optNum = (o, keys) => keys.split(' ').every((k) => o[k] === undefined || num(o[k]))
+  const fields = (obj, keys) => {
+    for (const k of fieldNames(keys)) if (!num(obj[k])) return false
+    return true
+  }
+  const optNum = (obj, keys) => {
+    for (const k of fieldNames(keys)) if (obj[k] !== undefined && !num(obj[k])) return false
+    return true
+  }
   valid(typeof raw === 'string' && raw.length < 8000000)
   const s = JSON.parse(raw)
   if (s?.name) s.name = parkName(s)
@@ -94,17 +122,52 @@ export function decodePark(raw) {
       Array.isArray(s.objects) &&
       s.objects.length <= 4225,
   )
-  valid(s.paths?.['0,20'] && Object.entries(s.paths).every(([k, t]) => tile(k) && text(t) && isPath(t)))
-  valid(
-    Object.entries(s.land).every(
-      ([k, l]) =>
-        tile(k) &&
+  // A room revision is only a hint. Match each path and elevation while
+  // validating it, without serializing both maps again on every correction.
+  valid(s.paths?.['0,20'])
+  const paths = Object.keys(s.paths),
+    land = Object.keys(s.land),
+    decks = Object.keys(s.decks || {})
+  const prior = previous?.s
+  let sameGraph =
+    previous?.net &&
+    paths.length === Object.keys(prior.paths).length &&
+    land.length === Object.keys(prior.land).length &&
+    decks.length === Object.keys(prior.decks || {}).length
+  for (const k of paths) {
+    const t = s.paths[k]
+    valid(tile(k) && text(t) && isPath(t))
+    if (sameGraph && t !== prior.paths[k]) sameGraph = false
+  }
+  for (const k of land) {
+    const l = s.land[k]
+    valid(
+      tile(k) &&
         Number.isInteger(l.h) &&
         l.h >= -2 &&
         l.h <= 5 &&
         ['sand', 'grass', 'water'].includes(l.kind),
-    ),
-  )
+    )
+    if (sameGraph && (l.h !== prior.land[k]?.h || l.kind !== prior.land[k].kind)) sameGraph = false
+  }
+  for (const k of decks) {
+    const d = s.decks[k]
+    valid(
+      s.paths[k] &&
+        Number.isInteger(d.low) &&
+        d.low >= -18 &&
+        d.low + d.rise >= -18 &&
+        d.low + d.rise <= 10 &&
+        d.low <= 10 &&
+        [-1, 0, 1].includes(d.rise) &&
+        [0, 1, 2, 3].includes(d.dir),
+    )
+    if (
+      sameGraph &&
+      (d.low !== prior.decks[k]?.low || d.rise !== prior.decks[k].rise || d.dir !== prior.decks[k].dir)
+    )
+      sameGraph = false
+  }
   valid(Array.isArray(s.litter) && s.litter.length <= 760 && s.litter.every(coords))
   valid(
     Array.isArray(s.history) &&
@@ -119,7 +182,7 @@ export function decodePark(raw) {
     underground = new Set(),
     portKeys = new Set()
   for (let o of [...s.objects, ...s.people]) {
-    valid(id(o.id) && o.id < s.next && !ids.has(o.id) && text(o.name) && coords([o.x, o.z]))
+    valid(id(o.id) && o.id < s.next && !ids.has(o.id) && text(o.name) && validTile(o.x, o.z))
     ids.add(o.id)
   }
   for (let b of s.objects) {
@@ -283,7 +346,7 @@ export function decodePark(raw) {
       validateLine(p)
     }
   }
-  for (let p of s.people) {
+  for (const [i, p] of s.people.entries()) {
     valid(p.pass === undefined && p.party === undefined)
     validateLine(p)
     if (!p.seated || !rides.has(p.target)) delete p.train
@@ -303,22 +366,9 @@ export function decodePark(raw) {
     if (p.patrol) valid(coords([p.patrol.x, p.patrol.z]) && [3, 6, 10].includes(p.patrol.radius))
     valid(p.thought === undefined || text(p.thought))
     valid(p.type === undefined)
+    s.people[i] = restorePerson(p)
   }
-  if (s.decks)
-    valid(
-      Object.entries(s.decks).every(
-        ([k, d]) =>
-          s.paths[k] &&
-          Number.isInteger(d.low) &&
-          d.low >= -18 &&
-          d.low + d.rise >= -18 &&
-          d.low + d.rise <= 10 &&
-          d.low <= 10 &&
-          [-1, 0, 1].includes(d.rise) &&
-          [0, 1, 2, 3].includes(d.dir),
-      ),
-    )
-  const net = connect(s)
+  const net = connect(s, sameGraph ? previous.net : undefined)
   if (s.draft) {
     const previous = s.draft.previous
     if (previous) {

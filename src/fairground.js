@@ -1,6 +1,5 @@
 import {
   T,
-  Kit,
   V,
   white,
   red,
@@ -16,6 +15,7 @@ import {
   palette,
   fence,
 } from './kit.js'
+import { RideKit as Kit } from './rideKit.js'
 import { rideInstances } from './rideInstances.js'
 import { PI, TAU } from './park.js'
 
