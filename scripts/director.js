@@ -383,27 +383,6 @@ import { trackDrops } from './thrill.js'
     hud.drawImage(logo, 0, y - 52 + Math.round(9 * (1 - amt)))
     hud.restore()
   }
-  function label(txt, amt, centre) {
-    hud.save()
-    hud.globalAlpha = amt
-    hud.font = '23px "Jersey 10"'
-    const w = Math.round(hud.measureText(txt).width) + 26
-    const x = (centre ? Math.round(320 - w / 2) : 19) - Math.round(6 * (1 - amt)),
-      y = centre ? 236 : 307
-    rect(x + 2, y + 2, w, 31, '#141b21a0')
-    rect(x, y, w, 31, '#17202a')
-    rect(x + 1, y + 1, w - 2, 29, '#ffdf90')
-    rect(x + 2, y + 2, w - 4, 27, '#6b442e')
-    rect(x + 2, y + 2, w - 5, 26, '#1b5148')
-    rect(x + 4, y + 4, w - 9, 1, '#428573')
-    rect(x + 4, y + 25, w - 9, 1, '#103832')
-
-    hud.fillStyle = '#13232a'
-    hud.fillText(txt, x + 13, y + 23)
-    hud.fillStyle = '#fff3cf'
-    hud.fillText(txt, x + 13, y + 22)
-    hud.restore()
-  }
   // Receipts live in the HTML overlay. Composite the game's own amounts,
   // positions, timing and styling into each side of a dissolve.
   function copyScene(dest) {
@@ -496,23 +475,7 @@ import { trackDrops } from './thrill.js'
       hud.restore()
     }
     if (seq === opening) title(274, smooth((k - 10) / 10) * smooth((left - 4) / 10))
-    if (seq === finale) {
-      title(190, smooth((k - 50) / 12))
-      label('Play in your browser', smooth((k - 68) / 10), true)
-    }
-    const desc = {
-      [building]: 'Build your park',
-      [carousel]: 'Carousel',
-      [swings]: 'Chair Swings',
-      [hopper]: 'Cloud Hopper',
-      [follow]: 'Follow any guest',
-      [rain]: 'Walk in the rain',
-      [flume]: 'Foam Falls',
-      [plunge]: 'Hands up on the big drop',
-      [firebolt]: 'Front row on Firebolt',
-      [phone]: 'Play on your phone',
-    }[seq]
-    if (desc) label(desc, smooth((k - 3) / 7) * smooth((left - 5) / 6))
+    if (seq === finale) title(205, smooth((k - 50) / 12))
     if (seq === finale && left < 16) rect(0, 0, 640, 360, 'rgba(9,15,24,' + smooth(1 - left / 16) + ')')
     copyScene(ctx)
   }
@@ -556,7 +519,7 @@ import { trackDrops } from './thrill.js'
     ctx.filter = 'none'
     const { width, height } = glass
     const x = Math.round((1280 - width) / 2),
-      y = 50 + Math.round(46 * (1 - smooth(k / 12)))
+      y = Math.round((720 - height) / 2 + 46 * (1 - smooth(k / 12)))
     const slab = (color, grow, radius) => {
       ctx.fillStyle = color
       ctx.beginPath()
