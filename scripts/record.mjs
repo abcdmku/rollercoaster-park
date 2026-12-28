@@ -1,6 +1,7 @@
 // Records the gameplay demo. Each shot runs in its own browser, several at once.
 //
 //   node scripts/record.mjs                     the finished video and cover
+//   node scripts/record.mjs 3 9                 new takes of some shots, keeping the rest
 //   node scripts/record.mjs --preview [3 9]     a contact sheet of some or all shots
 //   node scripts/record.mjs --mix               the last take with a new sound mix
 import { build } from 'vite'
@@ -27,7 +28,7 @@ const ffmpeg = (...args) =>
   execFileSync('ffmpeg', [...quiet, ...args], {
     stdio: ['ignore', 'inherit', 'inherit'],
   })
-if (!remix) rmSync(frames, { recursive: true, force: true })
+if (!remix && (preview || !wanted.length)) rmSync(frames, { recursive: true, force: true })
 mkdirSync(frames, { recursive: true })
 const result = await build({
   logLevel: 'error',
@@ -44,7 +45,10 @@ const result = await build({
           throw Error('Game entry point changed. Check the recording hooks.')
         return (
           src
-            .replace('new View(canvas, s, { net })', 'new View(canvas, s, { net, supersample: true })')
+            .replace(
+              'new View(canvas, s, { net })',
+              'new View(canvas, s, { net, supersample: !matchMedia("(pointer: coarse)").matches })',
+            )
             .replaceAll('requestAnimationFrame(frame)', 'void 0') +
           '\n' +
           readFileSync('scripts/director.js', 'utf8')
@@ -56,14 +60,17 @@ const result = await build({
 const screen = resolve(root, 'screen.html')
 writeFileSync(screen, result.output.find((o) => o.fileName === 'Rollercoaster-Park.html').source)
 
-async function open() {
+async function open(phone) {
   const browser = await chromium.launch({
     channel: 'chromium',
     args: ['--enable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
   })
-  const page = await browser.newPage({
-    viewport: { width: 1280, height: 720 },
-  })
+  // At 1.5x, each pixel of the phone's map covers exactly 2 x 2 in the video.
+  const page = await browser.newPage(
+    phone
+      ? { viewport: phone, deviceScaleFactor: 1.5, isMobile: true, hasTouch: true }
+      : { viewport: { width: 1280, height: 720 } },
+  )
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
   page.on('console', (m) => {
@@ -85,19 +92,35 @@ async function open() {
 const png = (url) => Buffer.from(url.split(',')[1], 'base64')
 const data = async (file) => 'data:image/png;base64,' + (await readFile(file)).toString('base64')
 const frame = (f) => frames + '/img' + String(f).padStart(4, '0') + '.png'
+const reel = (j) => frames + '/take' + j + '.pcm'
 const side = (kind, f) => frames + '/' + kind + String(f).padStart(4, '0') + '.png'
 
 // Film one shot from a fresh park, then run on for the length of a dissolve.
 async function film(j) {
   const { browser, page, errors } = await open()
+  let hand
   try {
-    const { cut, dissolve } = await page.evaluate(
-      async ([j, silent]) => {
-        if (!silent) await window.prime(j)
-        return { cut: window.cuts, dissolve: window.dissolve }
-      },
-      [j, preview],
-    )
+    const { cut, dissolve, size, phone } = await page.evaluate(() => ({
+      cut: window.cuts,
+      dissolve: window.dissolve,
+      size: window.phoneSize,
+      phone: window.phoneShot,
+    }))
+    if (j === phone) hand = await open(size)
+    // The game being played makes the sound.
+    const game = hand?.page || page
+    if (!preview) await game.evaluate((j) => window.prime(j), j)
+    async function shoot(n, draw, tail) {
+      if (!hand)
+        return tail
+          ? [await page.evaluate(([n, j]) => window.overrun(n, j), [n, j])]
+          : page.evaluate(([n, j, draw]) => window.capture(n, j, draw), [n, j, draw])
+      const fingers = await hand.page.evaluate(([n, j, draw]) => window.play(n, j, draw), [n, j, draw])
+      if (hand.errors.length) throw Error('Phone: ' + hand.errors.join('\n'))
+      if (!draw) return
+      const glass = 'data:image/png;base64,' + (await hand.page.screenshot()).toString('base64')
+      return page.evaluate((args) => window.mount(...args), [n, j, glass, fingers, tail])
+    }
     const from = cut[j] * 2,
       to = cut[j + 1] * 2
     // A preview still plays every step of the simulation, but only draws a few.
@@ -105,7 +128,7 @@ async function film(j) {
     const writes = []
     for (let f = from; f < to; f++) {
       const draw = !preview || f === from || f % 4 === 0 || stills.includes(f)
-      const images = await page.evaluate(([n, j, draw]) => window.capture(n, j, draw), [f / 2, j, draw])
+      const images = await shoot(f / 2, draw)
       if (errors.length) throw Error('Shot ' + j + ': ' + errors.join('\n'))
       if (preview) {
         const i = stills.indexOf(f)
@@ -122,20 +145,17 @@ async function film(j) {
     if (preview) return await Promise.all(writes)
     if (j < cut.length - 2)
       for (let f = to; f < to + dissolve; f++)
-        writes.push(
-          writeFile(
-            side('tail', f),
-            png(await page.evaluate(([n, j]) => window.overrun(n, j), [f / 2, j])),
-          ),
-        )
-    const size = await page.evaluate(() => window.samples())
+        writes.push(writeFile(side('tail', f), png((await shoot(f / 2, true, true))[0])))
+    const bytes = await game.evaluate(() => window.samples())
     const pcm = []
-    for (let off = 0; off < size; off += 262144)
-      pcm.push(Buffer.from(await page.evaluate((o) => window.soundPart(o, 262144), off), 'base64'))
+    for (let off = 0; off < bytes; off += 262144)
+      pcm.push(Buffer.from(await game.evaluate((o) => window.soundPart(o, 262144), off), 'base64'))
     await Promise.all(writes)
-    return { from, pcm: Buffer.concat(pcm) }
+    const track = Buffer.concat(pcm)
+    writeFileSync(reel(j), track)
+    return { from, pcm: track }
   } finally {
-    await browser.close()
+    await Promise.all([browser.close(), hand?.browser.close()])
   }
 }
 
@@ -146,9 +166,7 @@ const { cut, dissolve, levels } = await probe.page.evaluate(() => ({
   dissolve: window.dissolve,
   levels: window.levels,
 }))
-const shots = remix
-  ? []
-  : [...cut.keys()].slice(0, -1).filter((j) => !preview || !wanted.length || wanted.includes(j))
+const shots = remix ? [] : [...cut.keys()].slice(0, -1).filter((j) => !wanted.length || wanted.includes(j))
 // Longest first, so no lane is left finishing a long shot alone.
 const queue = shots.toSorted((a, b) => cut[b + 1] - cut[b] - cut[a + 1] + cut[a])
 const takes = []
@@ -185,8 +203,11 @@ if (preview) {
   process.exit(0)
 }
 
-// Join the shots now that both sides of every dissolve exist.
-for (const j of shots.slice(1))
+// Join the shots now that both sides of every dissolve exist. A new take
+// changes the dissolve on either side of it.
+const all = [...cut.keys()].slice(0, -1)
+for (const j of all) takes[j] ??= { from: cut[j] * 2, pcm: readFileSync(reel(j)) }
+for (const j of remix ? [] : all.slice(1))
   for (let f = cut[j] * 2; f < cut[j] * 2 + dissolve; f++) {
     const layers = await Promise.all(['scene', 'text', 'tail'].map((kind) => data(side(kind, f))))
     const image = await probe.page.evaluate(
@@ -201,20 +222,25 @@ await probe.browser.close()
 const rate = 48000
 const total = cut.at(-1) * 2
 const fade = (dissolve / 60) * rate
-if (!remix) {
-  const track = new Float32Array((total / 60) * rate * 2)
-  takes.forEach(({ from, pcm }, j) => {
-    const x = new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength))
-    const start = (from / 60) * rate,
-      length = x.length / 2
-    for (let i = 0; i < length && start + i < track.length / 2; i++) {
-      const rise = j ? Math.min(1, i / fade) : 1
-      const fall = j < takes.length - 1 ? Math.min(1, (length - i) / fade) : 1
-      const gain = Math.sin((Math.min(rise, fall) * Math.PI) / 2)
-      for (let c = 0; c < 2; c++) track[(start + i) * 2 + c] += x[i * 2 + c] * gain
-    }
-  })
-  writeFileSync(root + '/rides.pcm', Buffer.from(track.buffer))
+const track = new Float32Array((total / 60) * rate * 2)
+takes.forEach(({ from, pcm }, j) => {
+  const x = new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength))
+  // Keep this a whole number. A typed array ignores writes to a fractional
+  // index, and 8.7 seconds times 48,000 isn't quite an integer.
+  const start = Math.round((from * rate) / 60),
+    length = x.length / 2
+  for (let i = 0; i < length && start + i < track.length / 2; i++) {
+    const rise = j ? Math.min(1, i / fade) : 1
+    const fall = j < takes.length - 1 ? Math.min(1, (length - i) / fade) : 1
+    const gain = Math.sin((Math.min(rise, fall) * Math.PI) / 2)
+    for (let c = 0; c < 2; c++) track[(start + i) * 2 + c] += x[i * 2 + c] * gain
+  }
+})
+// Birds and the crowd never stop, so half a second of true silence is a fault.
+for (let i = 0; i < track.length; i += rate)
+  if (!track.subarray(i, i + rate).some((v) => Math.abs(v) > 1e-4))
+    throw Error('The soundtrack is silent at ' + i / rate / 2 + ' seconds')
+if (!remix)
   ffmpeg(
     ...['-framerate', '60', '-i', frames + '/img%04d.png'],
     ...['-vf', 'scale=out_color_matrix=bt709:flags=accurate_rnd+full_chroma_int,format=yuv420p'],
@@ -232,10 +258,9 @@ if (!remix) {
     ],
     ...['-colorspace', 'bt709', '-color_trc', 'bt709', '-color_primaries', 'bt709', root + '/picture.mp4'],
   )
-}
 
 // Set the ride volume of each shot, moving between two over the dissolve.
-const rides = new Float32Array(new Uint8Array(readFileSync(root + '/rides.pcm')).buffer)
+const rides = track
 for (let i = 0, j = 0; i < rides.length / 2; i++) {
   if (j < levels.length - 1 && i >= (cut[j + 1] / 30) * rate) j++
   const v = j ? Math.min(1, (i - (cut[j] / 30) * rate) / fade) : 1

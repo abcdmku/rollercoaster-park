@@ -1,6 +1,6 @@
 // Appended to the game entry point by record.mjs only for offline capture.
 import { gameName } from './identity.js'
-import { joinQueue, seatsPerTrain } from './operations.js'
+import { seatsPerTrain } from './operations.js'
 import { trackDrops } from './thrill.js'
 {
   const comp = document.createElement('canvas')
@@ -18,11 +18,10 @@ import { trackDrops } from './thrill.js'
   const smooth = (t) => T.MathUtils.smoothstep(t, 0, 1)
   // Shot boundaries in thirtieths of a second. Each one falls on a beat of the
   // 120 BPM theme, and the drops arrive as it builds.
-  const cut = [0, 96, 201, 306, 366, 426, 501, 606, 666, 741, 831, 936, 1080]
+  const cut = [0, 96, 201, 261, 321, 396, 501, 561, 636, 726, 831, 936, 1080]
   const [
     opening,
     building,
-    boarding,
     carousel,
     swings,
     hopper,
@@ -31,8 +30,14 @@ import { trackDrops } from './thrill.js'
     flume,
     plunge,
     firebolt,
+    phone,
     finale,
   ] = cut.keys()
+  // The phone shot runs a second copy of the game with a touchscreen. This one
+  // draws the phone around it.
+  const touchscreen = window.matchMedia('(pointer: coarse)').matches
+  window.phoneShot = phone
+  window.phoneSize = { width: 780, height: 360 }
   const transition = 5
   let seq = -1,
     filmTime = 0,
@@ -47,7 +52,6 @@ import { trackDrops } from './thrill.js'
   const levels = {
     [opening]: -9,
     [building]: -7,
-    [boarding]: -5,
     [carousel]: -6,
     [swings]: -6,
     [hopper]: -3,
@@ -56,6 +60,7 @@ import { trackDrops } from './thrill.js'
     [flume]: -2.5,
     [plunge]: -1,
     [firebolt]: -1,
+    [phone]: -6,
     [finale]: -8,
   }
   window.levels = Object.values(levels)
@@ -97,19 +102,6 @@ import { trackDrops } from './thrill.js'
     ortho(p.x, p.z, zoom, yaw, pitch, perspective)
     view.cam.position.y += p.y - 1.6
     view.cam.updateMatrixWorld()
-  }
-  // Start filming at the end of a lap. Let real visitors walk the bends
-  // before the shot, then the simulation handles boarding and billing.
-  function prepareStation() {
-    const ride = net.byId[2]
-    const [x, z] = net.lines.get(ride.id).at(-1)
-    s.time = DAY - 12
-    for (const p of s.people.filter((p) => p.target === ride.id).slice(0, 18)) {
-      Object.assign(p, { x, z, route: [], u: 0 })
-      joinQueue(s, p, ride, net)
-    }
-    for (let i = 0; i < 100; i++) step(s, net, 0.1)
-    ride.progress = 0.972
   }
   // Join a ride partway through a full run. These visitors are extra, so the
   // paths stay as busy as before, and they walk off at the exit as usual.
@@ -181,17 +173,11 @@ import { trackDrops } from './thrill.js'
       wheelSite = s.objects.find((b) => b.id === 3)
       s.objects = s.objects.filter((b) => b !== wheelSite)
     }
-    if (j === boarding) {
-      // Lower the planting beside the bend to keep the queue in view.
-      const tree = s.objects.find((b) => b.x === -18 && b.z === 8 && b.type === 'oak')
-      if (tree) tree.type = 'flowers'
-    }
     if (j === rain) s.time = 76
     if (j === carousel) clear('Carousel', 0.7, 40)
     if (j === swings) clear('Chair Swings', 3.55)
     if (j === hopper) clear('Cloud Hopper', 2.6)
     net = connect(s)
-    if (j === boarding) prepareStation()
     if (j === follow) {
       // Start on the straight stretch beside the fountain.
       const fountain = ([x, z], i, route) => x === 0 && z === 7 && route[i + 6]?.[1] === 1
@@ -200,12 +186,12 @@ import { trackDrops } from './thrill.js'
       ;[guest.x, guest.z] = guest.route.splice(0, guest.route.findIndex(fountain) + 1).at(-1)
     }
     cashLabels.clear()
-    if (j === building || j === boarding) watchCash(s, (event) => cashLabels.add(event, filmTime))
+    if (j === building || (j === phone && touchscreen))
+      watchCash(s, (event) => cashLabels.add(event, filmTime))
     view.cameraUpdate()
     view.rebuild(s, net)
     view.dirty = true
-    if (j !== boarding && j !== follow && j !== rain)
-      for (const b of net.rides) fill(b, { elapsed: 3 + b.id, progress: 0.4 })
+    if (j !== follow && j !== rain) for (const b of net.rides) fill(b, { elapsed: 3 + b.id, progress: 0.4 })
     if (j === hopper) ride('Cloud Hopper').elapsed = 7.15
     if (j === flume) before('Foam Falls', 0, 0.75)
     if (j === plunge) before('Firebolt', 0, 0.5)
@@ -213,6 +199,7 @@ import { trackDrops } from './thrill.js'
       before('Firebolt', 0, 0.45)
       view.riding = 2
     }
+    if (j === phone && !touchscreen) view.lighting = 1
     if (j === finale) {
       view.lighting = 2
       before('Firebolt', 0, 1.4)
@@ -224,6 +211,47 @@ import { trackDrops } from './thrill.js'
       view.scene.fog.near = view.orbitDistance + 5
       view.scene.fog.far = view.orbitDistance + 78
     }
+  }
+  // Fingers on the glass, in the phone's own pixels: [x, y, strength].
+  let fingers = []
+  const tapped = 46
+  // Pinch towards Firebolt, tap Walk, then push the stick forward.
+  function handle(k, dt) {
+    const { width, height } = document.documentElement.getBoundingClientRect()
+    fingers = []
+    if (k < tapped + 4) {
+      const pinch = smooth((k - 9) / 27)
+      ortho(-4.5 * pinch, 1.5 * pinch, 1.05 + 0.95 * pinch, Math.PI / 4, Math.PI / 6)
+      const press = smooth((k - 5) / 4) * smooth((40 - k) / 4)
+      const spread = 38 + 92 * pinch
+      for (const side of [-1, 1])
+        if (press) fingers.push([width / 2 + side * spread, height / 2 + 14 - side * spread * 0.45, press])
+      const tap = smooth((k - tapped + 4) / 3) * smooth((tapped + 4 - k) / 2)
+      if (tap) {
+        const button = [...document.querySelectorAll('[data-act=walk]')].find((b) => b.offsetWidth)
+        const box = button.getBoundingClientRect()
+        fingers.push([box.left + box.width / 2, box.top + box.height / 2, tap])
+      }
+    } else {
+      if (!view.walk) {
+        Object.assign(view, { cx: 0, cz: 0 })
+        toggleWalk()
+        sync()
+        sound.play('click')
+      }
+      const push = smooth((k - tapped - 7) / 5)
+      const v = Math.max(0, k - tapped - 9) / 50
+      Object.assign(view.walk, { x: 0.85, z: 10.4 - 3 * v, yaw: 0.03 + 0.2 * v, pitch: 0.05 })
+      view.walk.bob = 0.009 * push * Math.sin(k * 0.5)
+      view.cameraChanged = true
+      visitFrame(dt)
+      const thumb = walkHUD.stick.firstChild
+      thumb.style.transform = 'translateY(' + -25 * push + 'px)'
+      const box = thumb.getBoundingClientRect()
+      if (push) fingers.push([box.left + box.width / 2, box.top + box.height / 2, push])
+      if (k % 6 === 0) walkHUD.refresh(net, view.walk)
+    }
+    if (k % 6 === 0) updateStats()
   }
   function direct(n, j) {
     const t = n / 30
@@ -249,8 +277,6 @@ import { trackDrops } from './thrill.js'
         sound.play(buildSound(b.type), 0.85)
       }
     }
-    if (j === boarding)
-      ortho(-15.8 + v * 0.5, 9.72, 4.55 + 0.8 * smooth(v), -0.78 + 0.21 * v, 0.69 - v * 0.05)
     if (j === carousel) {
       const b = ride('Carousel')
       aim({ x: b.x, y: 1.55, z: b.z }, 6 + 0.5 * v, 0.62 + 0.16 * v, 0.13)
@@ -283,6 +309,10 @@ import { trackDrops } from './thrill.js'
       p.y += 0.35
       if (j === flume) aim(p, 6.4, angle + 0.7 - 0.15 * v, 0.4)
       else aim(p, 8.4, angle + 1.25 - 0.2 * v, 0.22)
+    }
+    if (j === phone) {
+      if (touchscreen) handle(k, dt)
+      else ortho(1 - 2 * v, 1, 1.5, 0.9 + 0.12 * v, 0.55)
     }
     if (j === finale) ortho(1, 1, 1.45 - 0.55 * smooth(v), 0.49 + 0.46 * v, 0.47 + 0.09 * v)
     return dt
@@ -472,7 +502,6 @@ import { trackDrops } from './thrill.js'
     }
     const desc = {
       [building]: 'Build your park',
-      [boarding]: 'Guests line up to ride',
       [carousel]: 'Carousel',
       [swings]: 'Chair Swings',
       [hopper]: 'Cloud Hopper',
@@ -481,6 +510,7 @@ import { trackDrops } from './thrill.js'
       [flume]: 'Foam Falls',
       [plunge]: 'Hands up on the big drop',
       [firebolt]: 'Front row on Firebolt',
+      [phone]: 'Play on your phone',
     }[seq]
     if (desc) label(desc, smooth((k - 3) / 7) * smooth((left - 5) / 6))
     if (seq === finale && left < 16) rect(0, 0, 640, 360, 'rgba(9,15,24,' + smooth(1 - left / 16) + ')')
@@ -502,6 +532,65 @@ import { trackDrops } from './thrill.js'
     if (!draw) return
     paint(n)
     if (j && n - cut[j] < transition) return [comp.toDataURL(), lay.toDataURL()]
+    ctx.drawImage(lay, 0, 0, 1280, 720)
+    return [comp.toDataURL()]
+  }
+  // One step of the touchscreen game. The recorder photographs the whole page,
+  // buttons included, and hands the picture to mount() in the other copy.
+  window.play = async (n, j, draw = true) => {
+    document.querySelector('#opening')?.remove()
+    advance(n, j, draw)
+    sound.update(view, 1)
+    if (!draw) return
+    cashLabels.draw(view, filmTime, false)
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    return fingers
+  }
+  window.mount = async (n, j, url, fingers, tail) => {
+    const glass = await picture(url)
+    advance(n, j, true)
+    paint(n)
+    const k = n - cut[j]
+    ctx.filter = 'blur(9px) brightness(0.62)'
+    ctx.drawImage(canvas, -24, -14, 1328, 748)
+    ctx.filter = 'none'
+    const { width, height } = glass
+    const x = Math.round((1280 - width) / 2),
+      y = 50 + Math.round(46 * (1 - smooth(k / 12)))
+    const slab = (color, grow, radius) => {
+      ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.roundRect(x - grow, y - grow, width + 2 * grow, height + 2 * grow, radius)
+      ctx.fill()
+    }
+    ctx.save()
+    ctx.shadowColor = '#0009'
+    ctx.shadowBlur = 34
+    ctx.shadowOffsetY = 12
+    slab('#0d0c1c', 18, 40)
+    ctx.restore()
+    slab('#6f6b99', 18, 40)
+    slab('#2a2744', 15, 37)
+    slab('#0d0c1c', 9, 30)
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(x, y, width, height, 18)
+    ctx.clip()
+    ctx.drawImage(glass, x, y)
+    const ratio = width / window.phoneSize.width
+    for (const [u, v, press] of fingers) {
+      ctx.globalAlpha = 0.8 * press
+      ctx.beginPath()
+      ctx.arc(x + u * ratio, y + v * ratio, 27 - 5 * press, 0, Math.PI * 2)
+      ctx.fillStyle = '#fffbe07a'
+      ctx.fill()
+      ctx.lineWidth = 3
+      ctx.strokeStyle = '#fffbe0'
+      ctx.stroke()
+    }
+    ctx.restore()
+    if (tail) return [comp.toDataURL()]
+    if (k < transition) return [comp.toDataURL(), lay.toDataURL()]
     ctx.drawImage(lay, 0, 0, 1280, 720)
     return [comp.toDataURL()]
   }
