@@ -1,12 +1,24 @@
 import { pace } from './operations.js'
+import { goods } from './park.js'
+import { power, returns, runClock, runLength, swingRamp, tower } from './rideMotion.js'
 
 // Use the animation clock from rides.js and fairground.js. It already includes
 // the operator's pace. Only the playback pitch needs a separate correction.
 export function flatAudio(b, previous, gain, pan, emit, play, across = 1) {
   if (gain <= 0) return
-  const t = b.elapsed ?? 0
-  const moving = previous < t && t - previous < 1
   const speed = pace(b)
+  // The drive winds up and down with the ride. Its clock is all we need for a
+  // ride that returns to rest, and the others carry their place in the run.
+  const { time } = goods[b.type]
+  const t = b.elapsed ?? (returns(b) ? runClock(b, time) : 0)
+  const moving = previous < t && t - previous < 1
+  const total = runLength(b, time)
+  const effort = returns(b)
+    ? power(t, total, swingRamp)
+    : b.progress === undefined
+      ? 1
+      : power(runClock(b, time), total)
+  const revs = 0.72 + 0.28 * effort
   // Check for crossing a cue, even if a frame skipped past it at 4x speed.
   const crosses = (period, at) =>
     moving && Math.floor((t - at) / period) > Math.floor((previous - at) / period)
@@ -63,22 +75,22 @@ export function flatAudio(b, previous, gain, pan, emit, play, across = 1) {
       const angle = t * frequency
       const velocity = Math.abs(Math.cos(angle))
       sweep = Math.sin(angle)
-      motor = (ship ? 0.14 : 0.22) + 0.26 * velocity
+      motor = (ship ? 0.14 : 0.22) + 0.26 * velocity * effort
       pitch = (ship ? 0.72 : 0.95) + 0.22 * velocity
-      wind = (ship ? 0.22 : 0.32) * velocity ** 2
+      wind = (ship ? 0.22 : 0.32) * velocity ** 2 * effort
       const half = Math.PI / frequency
-      if (ship && crosses(half, half / 2)) play('creak', 0.52 * gain, 1 + 0.08 * sweep, pan)
+      if (ship && effort > 0.3 && crosses(half, half / 2)) play('creak', 0.52 * gain, 1 + 0.08 * sweep, pan)
       // Riders tip over the crest. The rush peaks as the hull passes the pivot.
-      if (riders && crosses(half * 2, half / 2 + 0.18)) {
+      if (riders && effort > 0.6 && crosses(half * 2, half / 2 + 0.18)) {
         const turn = Math.floor(t / (half * 2))
         const scream = ship ? turn % 3 === 1 : turn % 3 !== 1
         play(scream ? 'plunge' : 'cheer', gain * (ship ? 0.76 : 1), 0.96 + (turn % 4) * 0.04, pan)
       }
-      if (crosses(half, half - 0.32)) {
+      if (effort > 0.3 && crosses(half, half - 0.32)) {
         const direction = Math.sign(Math.cos(angle))
         play(
           'swoop',
-          gain * (ship ? 0.85 : 1.02),
+          gain * (ship ? 0.85 : 1.02) * effort,
           (ship ? 0.91 : 1.09) * speed,
           pan,
           direction * across * 0.55,
@@ -87,19 +99,20 @@ export function flatAudio(b, previous, gain, pan, emit, play, across = 1) {
       break
     }
     case 'drop': {
-      const phase = t % 11
-      // Six seconds of powered ascent, two seconds of silence, then free fall.
-      if (crosses(11, 7.9)) play('release', 0.83 * gain, 0.86, pan)
-      if (riders && crosses(11, 8))
-        play('plunge', 1.13 * gain, 0.95 + (Math.floor(t / 11) % 3) * 0.055, pan)
-      if (crosses(11, 8.44)) play('swoop', 1.1 * gain, speed, pan)
-      if (crosses(11, 8.95)) {
+      const { cycle, top, release, brake } = tower
+      const phase = t % cycle
+      // A powered ascent, two seconds of silence, then free fall.
+      if (crosses(cycle, release - 0.1)) play('release', 0.83 * gain, 0.86, pan)
+      if (riders && crosses(cycle, release))
+        play('plunge', 1.13 * gain, 0.95 + (Math.floor(t / cycle) % 3) * 0.055, pan)
+      if (crosses(cycle, release + 0.4)) play('swoop', 1.1 * gain, speed, pan)
+      if (crosses(cycle, brake)) {
         play('brakes', 0.78 * gain, 1.22, pan)
         play('hiss', 0.46 * gain, 1, pan)
       }
-      if (phase < 6) emit('winch', 0.44 * gain, pan, speed * (0.88 + phase * 0.034))
-      else if (phase >= 8 && phase < 8.95) {
-        const fall = (phase - 8) / 0.95
+      if (phase < top) emit('winch', 0.44 * gain, pan, speed * (0.88 + phase * 0.034))
+      else if (phase >= release && phase < brake) {
+        const fall = (phase - release) / (brake - release)
         emit('rush', 0.68 * gain * fall, pan, 0.86 + 0.5 * fall)
       }
       return
@@ -107,7 +120,7 @@ export function flatAudio(b, previous, gain, pan, emit, play, across = 1) {
     default:
       return
   }
-  emit(drive, gain * motor, pan, pitch * speed)
+  emit(drive, gain * motor * revs, pan, pitch * speed * revs)
   if (wind)
     emit(
       'rush',

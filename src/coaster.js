@@ -52,7 +52,9 @@ export function curveFor(b) {
     points.map((p) => V(...p)),
     true,
   )
-  curve.arcLengthDivisions = b.blueprint ? Math.max(950, points.length * 3) : 950
+  // Measure each piece of track in whole steps. A step that straddles two
+  // pieces misjudges the distance, and trains lurch as they cross the joint.
+  curve.arcLengthDivisions = points.length * Math.max(4, Math.ceil(950 / points.length))
   return curve
 }
 export function trackPlan(points) {
@@ -245,8 +247,7 @@ export function coaster(b, k, group, animations, trains) {
     heads = []
   let moved = true
   for (let number = 0; number < trainCount(b); number++) {
-    const paint =
-      b.carColor || [undefined, '#2764be', '#ffc022', '#ad3982', '#138459', '#df6034'][number]
+    const paint = b.carColor || [undefined, '#2764be', '#ffc022', '#ad3982', '#138459', '#df6034'][number]
     const train = Array.from({ length: carCount(b) }, (_, j) => {
       const row = new T.Object3D()
       row.matrixAutoUpdate = false

@@ -51,7 +51,8 @@ test('ticket receipts use the boarding platform and the actual charge', () => {
 test('a player pays on boarding, and taking a snapshot never replays receipts', () => {
   const { s, net, receipts } = fixture()
   const b = net.rides.find((r) => r.type === 'wheel')
-  b.running = false
+  // Wait at the platform. Partway through a run it would finish that first.
+  Object.assign(b, { running: false, progress: 0 })
   transactVisit(s, net, 'solo', { kind: 'queue', id: b.id, index: 0, price: b.price })
   assert.equal(receipts.length, 0)
   step(s, net, 0.1)

@@ -124,7 +124,7 @@ import { trackDrops } from './thrill.js'
         },
       })
     }
-    Object.assign(ride, { running: true, held: false, elapsed, progress })
+    Object.assign(ride, { running: true, held: false, elapsed, progress, velocity: undefined })
   }
   // Keep trees and small buildings out from between the camera and a ride.
   function clear(name, yaw, reach = 11) {
@@ -192,7 +192,8 @@ import { trackDrops } from './thrill.js'
     view.rebuild(s, net)
     view.dirty = true
     if (j !== follow && j !== rain) for (const b of net.rides) fill(b, { elapsed: 3 + b.id, progress: 0.4 })
-    if (j === hopper) ride('Cloud Hopper').elapsed = 7.15
+    if (j === hopper)
+      Object.assign(ride('Cloud Hopper'), { elapsed: 8.15, progress: 8.15 / goods.drop.time })
     if (j === flume) before('Foam Falls', 0, 0.75)
     if (j === plunge) before('Firebolt', 0, 0.5)
     if (j === firebolt) {

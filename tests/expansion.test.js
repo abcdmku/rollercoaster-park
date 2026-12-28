@@ -151,12 +151,14 @@ test('registered track speed, dispatch parameters and test progress share a cloc
     12.6,
   )
   assert.equal(capacity(b, goods.junior), 12)
-  assert.ok(Math.abs(runTime(b, goods.junior) - 10) < 0.01)
+  // Two laps at a steady 2.1 take ten seconds, plus one gentle start and stop.
+  const expected = runTime(b, goods.junior)
+  assert.ok(expected > 10.2 && expected < 10.8, String(expected))
   run(s, n, 9)
   assert.ok(b.testing)
-  run(s, n, 1.2)
+  run(s, n, 2)
   assert.ok(b.tested && !b.testing)
-  assert.ok(Math.abs(b.testTime - 10) < 0.11)
+  assert.ok(Math.abs(b.testTime - expected) < 0.35, String(b.testTime))
   assert.ok(b.maxSpeed > 2.5)
   assert.equal(b.income, 0)
 })

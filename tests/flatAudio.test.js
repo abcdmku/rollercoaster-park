@@ -41,63 +41,68 @@ test('every flat ride has a distinct drive with spatial attenuation and operator
 })
 
 test('Cloud Hopper winds up, holds, accelerates and vents its brake once per drop', () => {
-  assert(sample('drop', 5).loops.winch.rate > sample('drop', 2).loops.winch.rate)
-  assert.deepEqual(sample('drop', 7).loops, {})
-  assert(sample('drop', 8.9).loops.rush.level > sample('drop', 8.1).loops.rush.level)
-  for (const offset of [0, 11, 22]) {
-    const impact = sample('drop', offset + 9, offset + 8.9, 0.5, 1, 0.37)
+  assert(sample('drop', 6).loops.winch.rate > sample('drop', 2).loops.winch.rate)
+  assert.deepEqual(sample('drop', 8).loops, {})
+  assert(sample('drop', 9.7).loops.rush.level > sample('drop', 9.1).loops.rush.level)
+  for (const offset of [0, 13, 26]) {
+    const impact = sample('drop', offset + 9.8, offset + 9.7, 0.5, 1, 0.37)
     assert.deepEqual(impact.loops, {})
     assert.deepEqual(impact.cues, [
       { id: 'brakes', level: 0.39, rate: 1.22, pan: 0.37 },
       { id: 'hiss', level: 0.23, rate: 1, pan: 0.37 },
     ])
-    assert.deepEqual(sample('drop', offset + 9.1, offset + 9).cues, [])
+    assert.deepEqual(sample('drop', offset + 9.9, offset + 9.8).cues, [])
   }
-  for (const before of [undefined, 0, 9, 10]) assert.deepEqual(sample('drop', 9, before).cues, [])
+  for (const before of [undefined, 0, 9.8, 10]) assert.deepEqual(sample('drop', 9.8, before).cues, [])
 })
 
 test('tower riders react at release before the rush of falling air, even on a later cycle', () => {
-  for (const cycle of [0, 11, 22]) {
-    assert.deepEqual(sample('drop', cycle + 7.95, cycle + 7.8).cues.map(c => c.id), ['release'])
-    assert.deepEqual(sample('drop', cycle + 8, cycle + 7.92).cues.map(c => c.id), ['plunge'])
-    assert.deepEqual(sample('drop', cycle + 8.6, cycle + 8.3).cues.map(c => c.id), ['swoop'])
-    assert.deepEqual(sample('drop', cycle + 8.6).cues, [])
+  const heard = (from, to) => sample('drop', to, from).cues.map((c) => c.id)
+  for (const cycle of [0, 13, 26]) {
+    assert.deepEqual(heard(cycle + 8.8, cycle + 8.95), ['release'])
+    assert.deepEqual(heard(cycle + 8.95, cycle + 9.05), ['plunge'])
+    assert.deepEqual(heard(cycle + 9.3, cycle + 9.5), ['swoop'])
+    assert.deepEqual(sample('drop', cycle + 9.5).cues, [])
   }
   const cues = []
-  flatAudio({type: 'drop', elapsed: 8.6, testing: true}, 7.98, 1, 0, () => {}, id => cues.push(id))
+  flatAudio({ type: 'drop', elapsed: 9.5, testing: true }, 8.95, 1, 0, () => {}, (id) => cues.push(id))
   assert.deepEqual(cues, ['swoop'])
 })
 
-test('pendulum rides alternate pass directions and leave room between rider reactions', () => {
+test('pendulum rides alternate pass directions and stay calm as they start and stop', () => {
   for (const type of ['ship', 'orbit']) {
     const events = []
-    for (let i = 1; i <= 100; i++) {
-      flatAudio({ type, elapsed: i / 20 }, (i - 1) / 20, 1, 0, () => {}, (...args) => events.push(args))
+    const { time } = goods[type]
+    for (let i = 1; i <= time * 20; i++) {
+      const t = i / 20
+      flatAudio({ type, elapsed: t }, t - 0.05, 1, 0, () => {}, (...args) => events.push([t, ...args]))
     }
-    const passes = events.filter(([id]) => id === 'swoop')
-    assert.equal(passes.length, 2)
-    assert(passes[0][4] < 0 && passes[1][4] > 0)
-    assert.equal(events.filter(([id]) => id === (type === 'ship' ? 'cheer' : 'plunge')).length, 1)
+    const passes = events.filter((e) => e[1] === 'swoop')
+    assert(passes.length >= 3, type)
+    for (let i = 1; i < passes.length; i++) assert(passes[i][5] * passes[i - 1][5] < 0)
+    const riders = events.filter((e) => e[1] === 'cheer' || e[1] === 'plunge')
+    assert(riders.length >= 1 && riders.length <= 3, type)
+    for (const [t] of events) assert(t > 1.5 && t < time - 1.5, type + ' is quiet at rest')
   }
 })
 
 test('pendulum wind peaks at the bottom and only Pirate Ship creaks at reversals', () => {
-  for (const [type, peak] of [
-    ['ship', Math.PI / 2 / 1.27],
-    ['orbit', 1],
+  for (const [type, rate] of [
+    ['ship', 1.27],
+    ['orbit', Math.PI / 2],
   ]) {
-    const low = sample(type, 0).loops.rush
-    const high = sample(type, peak).loops.rush
+    const half = Math.PI / rate
+    const low = sample(type, half * 2).loops.rush
+    const high = sample(type, half * 2.5).loops.rush
     assert(low.level > high.level && low.level <= 0.32)
-    for (const t of [peak, peak * 3]) {
-      const impact = sample(type, t + 0.01, t - 0.01)
-      assert.deepEqual(
-        impact.cues.map((c) => c.id),
-        type === 'ship' ? ['creak'] : [],
-      )
-      assert.deepEqual(sample(type, t + 0.02, t + 0.01).cues, [])
-      assert.deepEqual(sample(type, t + 0.01).cues, [])
-      assert.deepEqual(sample(type, t + 0.01, t - 0.01, 0).cues, [])
-    }
+    const reversal = half * 2.5
+    const impact = sample(type, reversal + 0.01, reversal - 0.01)
+    assert.deepEqual(
+      impact.cues.map((c) => c.id),
+      type === 'ship' ? ['creak'] : [],
+    )
+    assert.deepEqual(sample(type, reversal + 0.02, reversal + 0.01).cues, [])
+    assert.deepEqual(sample(type, reversal + 0.01).cues, [])
+    assert.deepEqual(sample(type, reversal + 0.01, reversal - 0.01, 0).cues, [])
   }
 })

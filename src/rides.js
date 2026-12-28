@@ -22,6 +22,7 @@ import { portrait } from './people.js'
 import { gameName } from './identity.js'
 import { fairground, turned, carnivalRoof } from './fairground.js'
 import { coaster } from './coaster.js'
+import { returns, runClock, runLength, swing, towerHeight } from './rideMotion.js'
 import { rideInstances } from './rideInstances.js'
 import { RideKit as Kit } from './rideKit.js'
 import { trackDetail } from './rideDetail.js'
@@ -366,7 +367,7 @@ function smallRide(b, k, group, anims) {
     let m = spin.mesh()
     m.position.y = 4.7
     group.add(m)
-    anims.push((t) => (m.rotation.z = 1.12 * Math.sin(t * 1.27)))
+    anims.push((t) => (m.rotation.z = 1.12 * swing(t, runLength(b, goods.ship.time), 1.27)))
     group.userData.seat = { anchor: m, eye: V(-1.54, -2.36, 0.02), look: V(2.41, -3.195, 0.03) }
     return
   }
@@ -424,8 +425,7 @@ function smallRide(b, k, group, anims) {
     group.add(m)
     group.userData.seat = { anchor: m, eye: V(0.16, 0.834, 1.097), look: V(0.9, -0.025, 3.12) }
     anims.push((t) => {
-      let a = t % 11
-      m.position.y = 0.54 + 6.37 * (a < 6 ? a / 6 : a < 8 ? 1 : a < 8.95 ? 1 - ((a - 8) / 0.95) ** 2 : 0)
+      m.position.y = 0.54 + 6.37 * towerHeight(t)
     })
     return
   }
@@ -1156,7 +1156,8 @@ export function attractions(s, scene, anims, trains, retained) {
     }
     const animate = motions.length
       ? (time, dt) => {
-          for (const f of motions) f(b.elapsed ?? 0, dt, !!b.running)
+          const clock = b.elapsed ?? (returns(b) ? runClock(b, g.time) : 0)
+          for (const f of motions) f(clock, dt, !!b.running)
         }
       : null
     if (animate) anims.push(animate)

@@ -1,4 +1,14 @@
 import { familyOf } from './families.js'
+import {
+  approachSpeed,
+  departure,
+  easeSpeeds,
+  power,
+  returns,
+  runClock,
+  runLength,
+  stopCost,
+} from './rideMotion.js'
 import { advanceInLine, approach, leaveLine, poseInLine } from './queue.js'
 
 const profiles = new WeakMap()
@@ -53,10 +63,9 @@ export function ratings(b, g) {
 // speed profile used for the on-board camera, test results and dispatch cycle.
 export function registerTrack(b, frames, length) {
   const family = familyOf(b),
-    speeds = [],
+    raw = [],
     heights = []
   const top = Math.max(...frames.map((f) => f.p.y))
-  let seconds = 0
   for (const f of frames.slice(0, -1)) {
     let speed =
       { station: 2.3, brake: 1.85, chain: 2.1, boost: 11 }[f.id] ??
@@ -64,15 +73,31 @@ export function registerTrack(b, frames, length) {
     if (family === 'railway') speed = 2.22 - 0.72 * f.t.y
     if (family === 'flume') speed = f.id === 'chain' ? 1.5 : 2.1 + Math.max(0, -f.t.y) * 4.3
     if (f.id === 'block') speed = Math.min(speed, 1.45)
-    speeds.push(speed)
+    raw.push(speed)
     heights.push(f.p.y)
-    seconds += length / ((frames.length - 1) * speed)
   }
-  const profile = { length, heights, speeds, seconds }
+  const step = length / raw.length
+  const ids = frames.map((f) => f.id)
+  const speeds = easeSpeeds(raw, ids, step, family === 'railway' ? 2.5 : 8)
+  let seconds = 0
+  for (const speed of speeds) seconds += step / speed
+  // A train passes through between laps, but stops at every other platform.
+  const stopping = stopCost(speeds[0], speeds.at(-1)) * (1 + (b.stops?.length || 0))
+  const profile = { length, heights, speeds, seconds, stopping }
   profiles.set(b, profile)
   return profile
 }
-export const runTime = (b, g) => ((profiles.get(b)?.seconds || g.time) * (b.laps || 1)) / pace(b)
+export function runTime(b, g) {
+  const profile = profiles.get(b)
+  return ((profile?.seconds || g.time) * (b.laps || 1) + (profile?.stopping || 0)) / pace(b)
+}
+// Speed between two samples of the track, at normal pace.
+export function trackSpeed({ speeds }, u) {
+  const n = speeds.length,
+    at = u * n,
+    i = Math.min(n - 1, Math.floor(at))
+  return speeds[i] + (speeds[(i + 1) % n] - speeds[i]) * (at - i)
+}
 export function setTrainCount(b, n) {
   const limit = trainLimit(b)
   if (!Number.isInteger(n) || n < 1 || n > limit)
@@ -83,8 +108,7 @@ export function setTrainCount(b, n) {
 }
 export function resetRide(b, testing = false) {
   Object.assign(b, berth(b, 0, testing), { testing, distance: 0, elapsed: 0, runSeconds: 0 })
-  if (count(b) > 1)
-    b.extraTrains = Array.from({ length: count(b) - 1 }, (_, i) => berth(b, i + 1, testing))
+  if (count(b) > 1) b.extraTrains = Array.from({ length: count(b) - 1 }, (_, i) => berth(b, i + 1, testing))
   else if (b.extraTrains) b.extraTrains = []
   if (testing) {
     b.tested = false
@@ -353,12 +377,20 @@ export function moveRides(s, net, dt, goods, admit, plan, notice) {
         b.waiting += stop.lineCount
       }
     }
-    if (!(b.testing || (b.open && b.access && !b.broken))) continue
+    const working = b.testing || (b.open && b.access && !b.broken)
     const seats = seatsPerTrain(b, g)
     const trains = 1 + (b.extraTrains?.length || 0),
       profile = profiles.get(b)
     // Fixed layouts use their installed signals only in multi-train mode.
     const lines = b.blueprint || trains > 1 ? markers(b) : singleStation
+    // A ride that closes partway through coasts home empty. Stopping dead
+    // would leave the seats hanging in the air until it opened again.
+    const adrift =
+      trains === 1 &&
+      !b.testing &&
+      (b.turn > 0 || !lines.some((m) => m.station !== undefined && m.u === (b.progress || 0)))
+    if (!working && !adrift) continue
+    if (adrift) b.running = true
     if (b.testing) b.runSeconds = (b.runSeconds || 0) + dt
     for (let index = 0; index < trains; index++) {
       const t = index ? b.extraTrains[index - 1] : b
@@ -376,35 +408,62 @@ export function moveRides(s, net, dt, goods, admit, plan, notice) {
       }
       if (locked) {
         t.held = true
+        t.velocity = 0
         continue
       }
       if (!t.running) {
         t.loading = 0
         t.running = true
         t.turn = 0
+        t.velocity = 0
         b.dispatches = (b.dispatches || 0) + 1
       }
       const next = nextLine(lines, u),
         marker = lines[next < 0 ? 0 : next]
       const boundary = next < 0 ? 1 : marker.u
       const length = profile?.length || routeLength(b)
-      let speed = profile
-        ? profile.speeds[Math.floor(u * profile.speeds.length)] * pace(b)
-        : (length * pace(b)) / g.time
-      const remaining = (boundary - u) * length
-      if (marker.brake && remaining < 1.2) speed = Math.min(speed, 1.45 + remaining * 2)
+      const laps = b.laps || 1
+      let speed = (length * pace(b)) / g.time
+      const lap = b.testing ? Math.floor((t.travel || 0) + 1e-9) : t.turn || 0
+      const stopping = marker.brake
+        ? trains > 1 && !clearAhead(b, next, t)
+        : queues.length > 1 || lap + 1 >= laps
+      if (profile) {
+        // Work at normal pace throughout, so a faster setting shortens the
+        // whole run evenly, including its start and stop.
+        let v = trackSpeed(profile, u)
+        const remaining = (boundary - u) * length
+        if (stopping) v = Math.min(v, approachSpeed(remaining))
+        else if (marker.brake) v = Math.min(v, approachSpeed(remaining, 1.45))
+        if (t.velocity !== undefined) v = Math.min(v, t.velocity + departure * dt * pace(b))
+        t.velocity = v
+        speed = v * pace(b)
+      }
       const delta = (dt * speed) / length
       const reached = delta >= boundary - u - 1e-10
-      t.progress = reached ? marker.u : u + delta
-      if (index === 0) b.elapsed = (b.elapsed || 0) + dt * pace(b)
+      // Carry the rest of the step past a green signal or into the next lap.
+      // Dropping it makes the train stutter for a frame.
+      const moved = reached && stopping ? boundary - u : Math.max(delta, reached ? boundary - u : 0)
+      if (index === 0) {
+        if (profile) b.elapsed = (b.elapsed || 0) + dt * pace(b)
+        else if (returns(b)) {
+          b.progress = u + moved
+          b.elapsed = runClock(b, g.time)
+        } else {
+          const clock = runClock(b, g.time)
+          b.elapsed = (b.elapsed || 0) + dt * pace(b) * power(clock, runLength(b, g.time))
+        }
+      }
+      t.progress = reached ? marker.u + (u + moved - boundary) : u + moved
       if (b.testing) {
-        t.travel = (t.travel || 0) + (reached ? boundary - u : delta)
+        t.travel = (t.travel || 0) + moved
         b.maxSpeed = Math.max(speed, b.maxSpeed || 0)
         if (index === 0) b.distance = t.travel * length
       }
       if (!reached) continue
       if (marker.brake) {
-        t.held = trains > 1 && !clearAhead(b, next, t)
+        t.held = stopping
+        if (t.held) t.velocity = 0
         continue
       }
       t.dock = marker.station
@@ -415,6 +474,7 @@ export function moveRides(s, net, dt, goods, admit, plan, notice) {
       }
       t.turn = 0
       t.running = false
+      t.velocity = 0
       // Release guests from the exit booth in single file. Players resume
       // control immediately and the first walker leaves room for them.
       let delay = aboard.some((p) => p.pass && (p.train || 0) === index) ? 0.45 : 0

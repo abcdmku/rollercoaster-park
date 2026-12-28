@@ -1,7 +1,8 @@
 import { T, V, white, red, teal, steel, gold, dark, shade, canopy, ring, polar, pennant } from './kit.js'
 import { RideKit as Kit } from './rideKit.js'
 import { rideInstances } from './rideInstances.js'
-import { PI, TAU } from './park.js'
+import { goods, PI, TAU } from './park.js'
+import { runLength, swing, swingRamp, turned as turning } from './rideMotion.js'
 import { deckBays, deckRail, roundGates } from './midway.js'
 
 // Turn a painted profile around the centre. Consecutive panels meet at
@@ -230,7 +231,8 @@ function lookout(b, k, group, anims) {
   group.add(m)
   group.userData.seat = { anchor: m, eye: V(2.016, 0.09, 0), look: V(5, -1.19, -0.67) }
   anims.push((t) => {
-    m.rotation.y = 0.349 * t
+    // One whole turn, so the cabin docks facing the way it set out.
+    m.rotation.y = TAU * (b.laps || 1) * turning(t, runLength(b, goods.lookout.time))
     m.position.y = 1.322 + 4.363 * (1 - Math.cos((t * TAU) / 22))
   })
 }
@@ -299,8 +301,9 @@ function orbit(b, k, group, anims) {
   m.position.y = -4.19
   pivot.add(m)
   anims.push((t) => {
-    pivot.rotation.z = 1.093 * Math.sin((t * TAU) / 4)
-    m.rotation.y = (-t * TAU) / 4
+    const total = runLength(b, goods.orbit.time)
+    pivot.rotation.z = 1.093 * swing(t, total, TAU / 4)
+    m.rotation.y = -TAU * 3 * (b.laps || 1) * turning(t, total, swingRamp)
   })
   group.userData.seat = { anchor: m, eye: V(1.707, 0.777, 0), look: V(4, 0.497, -0.153) }
 }

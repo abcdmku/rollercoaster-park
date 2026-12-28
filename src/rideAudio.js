@@ -62,8 +62,8 @@ export function trainAudio(r, train, last, gain, pan, emit, play, s) {
   const section = railSection(r, i)
   const slope = r.frames[i].t.y
   const speeds = r.profile.speeds
-  const speed =
-    speeds[Math.min(speeds.length - 1, Math.floor((train.progress || 0) * speeds.length))] * pace(r.b)
+  const listed = speeds[Math.min(speeds.length - 1, Math.floor((train.progress || 0) * speeds.length))]
+  const speed = (train.velocity ?? listed) * pace(r.b)
   const fast = clamp((speed - 1.5) / 5.5)
   const lift = section === 'chain'
   const brake = section === 'block' || section === 'brake'

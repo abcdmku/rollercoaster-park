@@ -100,7 +100,7 @@ export function decodePark(raw, previous) {
     valid(
       optNum(
         b,
-        'distance elapsed runSeconds turn lastWait maxWait maxSpeed testTime loading supplies dispatches lastInspection',
+        'distance elapsed velocity runSeconds turn lastWait maxWait maxSpeed testTime loading supplies dispatches lastInspection',
       ),
     )
     valid(b.carColor === undefined || (text(b.carColor) && /^#[0-9a-f]{6}$/i.test(b.carColor)))
@@ -253,6 +253,7 @@ export function decodePark(raw, previous) {
       for (const t of vehicles(b)) {
         valid(
           fields(t, 'progress loading turn dock travel') &&
+            optNum(t, 'velocity') &&
             Number.isInteger(t.dock) &&
             t.dock >= 0 &&
             t.dock <= (b.stops?.length || 0),
